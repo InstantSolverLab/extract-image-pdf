@@ -1,0 +1,1988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- No network access at all: this page cannot fetch, upload or phone home. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:;">
+<title>PDF Image Extractor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='2' width='24' height='28' rx='3' fill='%232b59c3'/%3E%3Cpath d='M9 22l5-6 4 4 3-3 3 5z' fill='%23fff'/%3E%3Ccircle cx='12' cy='10' r='2.5' fill='%23fff'/%3E%3C/svg%3E">
+<!--
+  PDF Image Extractor — a single-file, fully offline tool that pulls embedded
+  images out of PDF files at their original quality.
+
+  * JPEG, JPEG 2000, CCITT fax and JBIG2 images are copied byte-for-byte.
+  * Everything else is rebuilt as a lossless PNG at the exact stored resolution.
+  * No dependencies, no build step, no network. Open this file in any modern browser.
+
+  MIT License — see the LICENSE section at the bottom of this file.
+-->
+<style>
+:root{
+  --bg:#f5f4f0; --panel:#ffffff; --ink:#1c1c1e; --muted:#6a6a70; --line:#e3e1da; --soft:#efede7;
+  --accent:#2b59c3; --accent-ink:#ffffff; --accent-soft:#e6ecfa; --ok:#2f7d4f; --warn:#9a5b00; --err:#b3261e;
+  --radius:14px; --shadow:0 1px 2px rgba(0,0,0,.05),0 4px 16px rgba(0,0,0,.04);
+  --checker:#e9e7e1;
+  color-scheme:light dark;
+}
+@media (prefers-color-scheme:dark){
+  :root{ --bg:#121214; --panel:#1b1b1e; --ink:#ececef; --muted:#9b9ba3; --line:#2c2c31; --soft:#232328;
+    --accent:#7ea3ff; --accent-ink:#0b1020; --accent-soft:#1e2740; --ok:#6cc58f; --warn:#e0a54a; --err:#ff8a80;
+    --shadow:none; --checker:#2a2a2f; }
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+button,select,input{font:inherit;color:inherit}
+.app{max-width:1240px;margin:0 auto;padding:28px 24px 48px}
+header.top{display:flex;align-items:center;gap:16px;margin-bottom:22px}
+header.top svg{flex:none}
+h1{font-size:22px;margin:0;letter-spacing:-.01em}
+header.top p{margin:2px 0 0;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:3px 10px;border-radius:99px;background:var(--accent-soft);color:var(--accent);font-weight:600;margin-left:auto;white-space:nowrap}
+
+/* drop zone */
+.drop{border:2px dashed var(--line);border-radius:var(--radius);background:var(--panel);padding:56px 24px;text-align:center;transition:border-color .15s,background .15s;cursor:pointer}
+.drop:hover,.drop.over{border-color:var(--accent);background:var(--accent-soft)}
+.drop .big{font-size:19px;font-weight:600;margin:10px 0 4px}
+.drop .sub{color:var(--muted);margin:0}
+.drop.compact{padding:14px 20px;display:flex;align-items:center;justify-content:center;gap:10px}
+.drop.compact svg{width:22px;height:22px}
+.drop.compact .big{font-size:15px;margin:0}
+.drop.compact .sub{display:none}
+.linkbtn{background:none;border:0;padding:0;color:var(--accent);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+
+/* toolbar */
+.toolbar{position:sticky;top:0;z-index:5;margin:16px -8px 4px;padding:10px 8px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px);display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.toolbar .summary{font-weight:600;margin-right:auto}
+.toolbar label{display:inline-flex;align-items:center;gap:6px;color:var(--muted);font-size:14px;cursor:pointer}
+.toolbar select{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 6px}
+.btn{border:1px solid var(--line);background:var(--panel);border-radius:9px;padding:6px 12px;cursor:pointer;font-weight:500;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.btn.primary:disabled{opacity:.5;cursor:default}
+.btn.small{padding:4px 9px;font-size:13px}
+
+/* documents */
+.doc{margin-top:22px}
+.doc-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:14px}
+.doc-head h2{font-size:16px;margin:0;word-break:break-all}
+.doc-head .stat{color:var(--muted);font-size:13.5px}
+.doc-head .x{margin-left:auto}
+.msg{padding:12px 14px;border-radius:10px;background:var(--panel);border:1px solid var(--line);margin-bottom:14px;font-size:14px}
+.msg.err{border-color:color-mix(in srgb,var(--err) 40%,var(--line));color:var(--err)}
+.msg form{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.msg input[type=password]{padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);min-width:220px}
+.progress{height:4px;background:var(--soft);border-radius:4px;overflow:hidden;margin-top:8px}
+.progress i{display:block;height:100%;background:var(--accent);width:0;transition:width .2s}
+
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);display:flex;flex-direction:column;box-shadow:var(--shadow);position:relative}
+.card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.card .pick{position:absolute;top:8px;left:8px;z-index:2;width:22px;height:22px;accent-color:var(--accent);cursor:pointer}
+.thumb{all:unset;cursor:zoom-in;border-radius:calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;display:flex;align-items:center;justify-content:center;aspect-ratio:4/3;overflow:hidden;
+  background-color:var(--soft);background-image:linear-gradient(45deg,var(--checker) 25%,transparent 25%,transparent 75%,var(--checker) 75%),linear-gradient(45deg,var(--checker) 25%,transparent 25%,transparent 75%,var(--checker) 75%);
+  background-size:16px 16px;background-position:0 0,8px 8px}
+.thumb img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.thumb img.px{width:100%;height:100%;image-rendering:pixelated}
+.thumb .ph{font-size:13px;color:var(--muted);text-align:center;padding:12px;background:var(--panel);border-radius:8px;margin:12px}
+.thumb .ph b{display:block;font-size:15px;color:var(--ink);margin-bottom:2px}
+.spin{width:22px;height:22px;border:2.5px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.meta{padding:10px 12px 4px;font-size:13px;color:var(--muted);flex:1}
+.meta .dims{color:var(--ink);font-weight:600;font-size:14.5px;font-variant-numeric:tabular-nums}
+.meta .row{margin-top:2px}
+.tag{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--soft);color:var(--muted);margin:4px 4px 0 0}
+.tag.good{background:color-mix(in srgb,var(--ok) 14%,transparent);color:var(--ok)}
+.tag.note{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
+.actions{display:flex;gap:6px;padding:8px 12px 12px;align-items:center}
+.actions .dl{flex:1}
+.more{position:relative}
+.more>summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:4px 10px;font-weight:700;letter-spacing:1px}
+.more>summary::-webkit-details-marker{display:none}
+.more .menu{position:absolute;right:0;bottom:calc(100% + 6px);background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.16);padding:6px;min-width:230px;z-index:4}
+.menu button{all:unset;display:block;padding:7px 10px;border-radius:7px;cursor:pointer;font-size:13.5px;width:100%;box-sizing:border-box}
+.menu button:hover{background:var(--soft)}
+.menu small{display:block;color:var(--muted)}
+.cerr{color:var(--err);font-size:12.5px;padding:0 12px 6px}
+.hiddennote{color:var(--muted);font-size:13.5px;margin-top:12px}
+
+/* viewer */
+dialog#viewer{border:0;padding:0;background:var(--panel);color:var(--ink);border-radius:14px;max-width:96vw;max-height:94vh;width:96vw;height:94vh;box-shadow:0 20px 60px rgba(0,0,0,.4)}
+dialog#viewer::backdrop{background:rgba(10,10,14,.6)}
+.vwrap{display:flex;flex-direction:column;height:100%}
+.vbar{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.vbar .vt{font-weight:600;margin-right:auto;word-break:break-all}
+.vbody{flex:1;overflow:auto;display:flex;align-items:center;justify-content:center;background-color:var(--soft);
+  background-image:linear-gradient(45deg,var(--checker) 25%,transparent 25%,transparent 75%,var(--checker) 75%),linear-gradient(45deg,var(--checker) 25%,transparent 25%,transparent 75%,var(--checker) 75%);background-size:20px 20px;background-position:0 0,10px 10px}
+.vbody img{display:block;cursor:zoom-in}
+.vbody.fit img{max-width:100%;max-height:100%;object-fit:contain}
+.vbody:not(.fit){align-items:flex-start;justify-content:flex-start}
+.vbody:not(.fit) img{cursor:zoom-out;margin:auto}
+
+details.about{margin-top:40px;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px 18px}
+details.about summary{cursor:pointer;font-weight:600}
+details.about h3{font-size:14.5px;margin:16px 0 4px}
+details.about p,details.about li{color:var(--muted);font-size:14px;margin:4px 0}
+footer{margin-top:22px;color:var(--muted);font-size:13px;text-align:center}
+.drag-cover{position:fixed;inset:0;border:4px dashed var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);z-index:50;pointer-events:none;display:none}
+body.dragging .drag-cover{display:block}
+</style>
+</head>
+<body>
+<div class="drag-cover"></div>
+<div class="app">
+  <header class="top">
+    <svg width="44" height="44" viewBox="0 0 32 32" aria-hidden="true"><rect x="4" y="2" width="24" height="28" rx="3" fill="var(--accent)"/><path d="M9 22l5-6 4 4 3-3 3 5z" fill="var(--accent-ink)"/><circle cx="12" cy="10" r="2.5" fill="var(--accent-ink)"/></svg>
+    <div>
+      <h1>PDF Image Extractor</h1>
+      <p>Get the original images out of a PDF at full resolution — no screenshots, no recompression.</p>
+    </div>
+    <span class="pill" title="This page blocks all network access. Your files never leave this device.">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      Offline · nothing uploaded
+    </span>
+  </header>
+
+  <section id="drop" class="drop" tabindex="0" role="button" aria-label="Choose PDF files">
+    <input type="file" id="file" accept="application/pdf,.pdf" multiple hidden>
+    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+    <p class="big">Drop PDF files here, or <span class="linkbtn">choose files</span></p>
+    <p class="sub">Every embedded image is pulled out exactly as stored — you can download them one by one or all at once as a ZIP.</p>
+  </section>
+
+  <div id="toolbar" class="toolbar" hidden>
+    <span class="summary" id="summary"></span>
+    <label title="Hide small images such as icons, bullets and spacer pixels">Min size
+      <select id="minsize"><option value="0">Any</option><option value="16" selected>16 px</option><option value="64">64 px</option><option value="200">200 px</option><option value="600">600 px</option></select>
+    </label>
+    <label title="Combine images with their transparency (soft) masks. Turn off to keep JPEGs byte-for-byte."><input type="checkbox" id="applymasks" checked> Apply transparency</label>
+    <label title="List mask images (alpha channels and stencils) as separate images"><input type="checkbox" id="showmasks"> Show mask images</label>
+    <button class="btn small" id="selall">Select all</button>
+    <button class="btn small" id="selnone">Select none</button>
+    <button class="btn primary" id="zip">Download selected</button>
+  </div>
+
+  <main id="results"></main>
+
+  <details class="about">
+    <summary>How it works, and what to expect</summary>
+    <h3>Why this beats screenshots</h3>
+    <p>A screenshot (or “export page as image”) re-renders the page at screen resolution and compresses it again. This tool instead reads the image objects stored inside the PDF and saves them directly, so you get every pixel the author embedded.</p>
+    <h3>What you get</h3>
+    <ul>
+      <li><b>JPEG</b>, <b>JPEG 2000</b>, <b>CCITT fax</b> (as TIFF) and <b>JBIG2</b> images are saved byte-for-byte — identical to what is inside the PDF.</li>
+      <li>All other images are rebuilt as <b>lossless PNG</b> at the exact stored size, including 1-bit, 16-bit and palette images. Colour profiles from the PDF are embedded in the PNG when available.</li>
+      <li>Images with transparency masks are combined into a PNG with an alpha channel. Untick “Apply transparency” to keep the bare JPEG instead (the PNG version is always lossless, just larger).</li>
+      <li>CMYK, Lab and spot-colour images have to be converted to RGB for PNG; CMYK images also offer an exact <b>CMYK TIFF</b> from the ⋯ menu.</li>
+    </ul>
+    <h3>Good to know</h3>
+    <ul>
+      <li>The stored image can be larger than what the page shows (it may be cropped or scaled down on the page), and may appear rotated or flipped relative to the page.</li>
+      <li>One picture on a page is sometimes stored as several strips or tiles; each comes out as its own image.</li>
+      <li>Vector drawings, charts and text are not images and will not be extracted. Tiny “inline” images inside page content are not extracted either.</li>
+      <li>Password-protected PDFs are supported (RC4 and AES, including AES-256). PDFs that only restrict copying/printing open without a password.</li>
+      <li>Browsers can’t preview JPEG 2000, TIFF or JBIG2 files, but the downloads are complete.</li>
+    </ul>
+    <h3>Privacy</h3>
+    <p>Everything runs locally in this one HTML file. Its Content-Security-Policy forbids all network requests, so files cannot be uploaded anywhere. You can save the file and use it with no internet connection.</p>
+  </details>
+  <footer>PDF Image Extractor · single-file, offline, open source (MIT)</footer>
+</div>
+
+<dialog id="viewer">
+  <div class="vwrap">
+    <div class="vbar">
+      <span class="vt" id="vtitle"></span>
+      <span id="vinfo" style="color:var(--muted);font-size:13.5px"></span>
+      <button class="btn small" id="vfit">Actual size</button>
+      <button class="btn small primary" id="vdl">Download</button>
+      <button class="btn small" id="vclose" aria-label="Close">Close</button>
+    </div>
+    <div class="vbody fit" id="vbody"></div>
+  </div>
+</dialog>
+
+<script>
+'use strict';
+(() => {
+/* =====================================================================
+ * 1. Small utilities
+ * ===================================================================== */
+const te = new TextEncoder();
+const latin1 = (u8, s = 0, e = u8.length) => {
+  let r = '';
+  for (let i = s; i < e; i += 8192) r += String.fromCharCode.apply(null, u8.subarray(i, Math.min(e, i + 8192)));
+  return r;
+};
+const concatBytes = (parts) => {
+  let n = 0; for (const p of parts) n += p.length;
+  const o = new Uint8Array(n); let k = 0;
+  for (const p of parts) { o.set(p, k); k += p.length; }
+  return o;
+};
+const CRC_T = (() => { const t = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c; } return t; })();
+function crc32(u8, crc = 0) { crc = ~crc; for (let i = 0; i < u8.length; i++) crc = CRC_T[(crc ^ u8[i]) & 255] ^ (crc >>> 8); return ~crc >>> 0; }
+const fmtBytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB' : (n / 1048576).toFixed(n < 10485760 ? 2 : 1) + ' MB';
+const pad = (n, k) => String(n).padStart(k, '0');
+const tick = () => new Promise(r => setTimeout(r, 0));
+const clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+
+/* =====================================================================
+ * 2. PDF lexer / object model
+ * ===================================================================== */
+class Name { constructor(n) { this.n = n; } }
+const NAMES = new Map();
+const N = (s) => { let v = NAMES.get(s); if (!v) { v = new Name(s); NAMES.set(s, v); } return v; };
+class Ref { constructor(num, gen) { this.num = num; this.gen = gen; } }
+class PStr { constructor(b, ctx) { this.b = b; this.ctx = ctx; } }
+class Dict {
+  constructor() { this.m = Object.create(null); }
+  get(k) { return this.m[k]; } has(k) { return k in this.m; } set(k, v) { this.m[k] = v; } keys() { return Object.keys(this.m); }
+}
+class Cmd { constructor(c) { this.c = c; } }
+const CMDS = new Map();
+const C = (s) => { let v = CMDS.get(s); if (!v) { v = new Cmd(s); CMDS.set(s, v); } return v; };
+const C_AO = C('['), C_AC = C(']'), C_DO = C('<<'), C_DC = C('>>'), C_BO = C('{'), C_BC = C('}'), C_R = C('R');
+const EOF = Symbol('EOF');
+const nameOf = (v) => v instanceof Name ? v.n : null;
+const isName = (v, n) => v instanceof Name && v.n === n;
+
+const isWS = (c) => c === 32 || c === 10 || c === 13 || c === 9 || c === 12 || c === 0;
+const isDelim = (c) => c === 40 || c === 41 || c === 60 || c === 62 || c === 91 || c === 93 || c === 123 || c === 125 || c === 47 || c === 37;
+const hexVal = (c) => c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : -1;
+
+class Lexer {
+  constructor(buf, pos = 0, ctx = null) { this.b = buf; this.p = pos; this.ctx = ctx; }
+  skip() {
+    const b = this.b, n = b.length; let p = this.p;
+    while (p < n) {
+      const c = b[p];
+      if (isWS(c)) { p++; continue; }
+      if (c === 37) { while (p < n && b[p] !== 10 && b[p] !== 13) p++; continue; }
+      break;
+    }
+    this.p = p;
+  }
+  token() {
+    this.skip();
+    const b = this.b, n = b.length;
+    if (this.p >= n) return EOF;
+    const c = b[this.p];
+    if (c === 91) { this.p++; return C_AO; }
+    if (c === 93) { this.p++; return C_AC; }
+    if (c === 123) { this.p++; return C_BO; }
+    if (c === 125) { this.p++; return C_BC; }
+    if (c === 60) {
+      if (b[this.p + 1] === 60) { this.p += 2; return C_DO; }
+      // hex string
+      let p = this.p + 1; const out = []; let hi = -1;
+      while (p < n && b[p] !== 62) { const v = hexVal(b[p++]); if (v < 0) continue; if (hi < 0) hi = v; else { out.push((hi << 4) | v); hi = -1; } }
+      if (hi >= 0) out.push(hi << 4);
+      this.p = p + 1;
+      return new PStr(Uint8Array.from(out), this.ctx);
+    }
+    if (c === 62) { if (b[this.p + 1] === 62) { this.p += 2; return C_DC; } this.p++; return C(">"); }
+    if (c === 40) { // literal string
+      let p = this.p + 1, depth = 1; const out = [];
+      while (p < n) {
+        let ch = b[p++];
+        if (ch === 92) {
+          ch = b[p++];
+          switch (ch) {
+            case 110: out.push(10); break; case 114: out.push(13); break; case 116: out.push(9); break;
+            case 98: out.push(8); break; case 102: out.push(12); break;
+            case 13: if (b[p] === 10) p++; break; case 10: break;
+            default:
+              if (ch >= 48 && ch <= 55) {
+                let v = ch - 48;
+                if (b[p] >= 48 && b[p] <= 55) { v = v * 8 + b[p++] - 48; if (b[p] >= 48 && b[p] <= 55) v = v * 8 + b[p++] - 48; }
+                out.push(v & 255);
+              } else if (ch !== undefined) out.push(ch);
+          }
+          continue;
+        }
+        if (ch === 40) depth++;
+        else if (ch === 41) { if (--depth === 0) break; }
+        out.push(ch);
+      }
+      this.p = p;
+      return new PStr(Uint8Array.from(out), this.ctx);
+    }
+    if (c === 47) { // name
+      let p = this.p + 1; let s = '';
+      while (p < n && !isWS(b[p]) && !isDelim(b[p])) {
+        const ch = b[p];
+        if (ch === 35 && hexVal(b[p + 1]) >= 0 && hexVal(b[p + 2]) >= 0) { s += String.fromCharCode((hexVal(b[p + 1]) << 4) | hexVal(b[p + 2])); p += 3; }
+        else { s += String.fromCharCode(ch); p++; }
+      }
+      this.p = p;
+      return N(s);
+    }
+    if ((c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46) {
+      let p = this.p; const st = p;
+      while (p < n && ((b[p] >= 48 && b[p] <= 57) || b[p] === 43 || b[p] === 45 || b[p] === 46)) p++;
+      this.p = p;
+      let v = parseFloat(latin1(b, st, p).replace(/(?!^)[+-]/g, ''));
+      return isNaN(v) ? 0 : v;
+    }
+    // keyword
+    let p = this.p; const st = p;
+    while (p < n && !isWS(b[p]) && !isDelim(b[p])) p++;
+    if (p === st) { this.p = p + 1; return C(String.fromCharCode(c)); }
+    this.p = p;
+    return C(latin1(b, st, p));
+  }
+  value() { return this.fromTok(this.token()); }
+  fromTok(t) {
+    if (t === EOF) throw new Error('Unexpected end of data');
+    if (typeof t === 'number') {
+      if (Number.isInteger(t) && t >= 0) {
+        const save = this.p;
+        const t2 = this.token();
+        if (typeof t2 === 'number' && Number.isInteger(t2) && t2 >= 0) {
+          const t3 = this.token();
+          if (t3 === C_R) return new Ref(t, t2);
+        }
+        this.p = save;
+      }
+      return t;
+    }
+    if (t === C_AO) {
+      const a = [];
+      for (;;) {
+        const save = this.p;
+        const x = this.token();
+        if (x === C_AC || x === EOF) break;
+        if (x instanceof Cmd && (x.c === 'endobj' || x.c === 'stream' || x === C_DC)) { this.p = save; break; }
+        a.push(this.fromTok(x));
+      }
+      return a;
+    }
+    if (t === C_DO) {
+      const d = new Dict();
+      for (;;) {
+        const save = this.p;
+        const k = this.token();
+        if (k === C_DC || k === EOF) break;
+        if (!(k instanceof Name)) {
+          if (k instanceof Cmd && (k.c === 'endobj' || k.c === 'stream')) { this.p = save; break; }
+          continue;
+        }
+        const s2 = this.p;
+        const vt = this.token();
+        if (vt === C_DC) { break; }
+        if (vt instanceof Cmd && (vt.c === 'endobj' || vt.c === 'stream')) { this.p = s2; break; }
+        d.set(k.n, this.fromTok(vt));
+      }
+      return d;
+    }
+    if (t instanceof Cmd) {
+      if (t.c === 'true') return true;
+      if (t.c === 'false') return false;
+      if (t.c === 'null') return null;
+    }
+    return t;
+  }
+}
+
+const matchAt = (buf, pos, seq) => { if (pos < 0 || pos + seq.length > buf.length) return false; for (let i = 0; i < seq.length; i++) if (buf[pos + i] !== seq[i]) return false; return true; };
+function findSeq(buf, seq, from) {
+  const f = seq[0];
+  for (let i = buf.indexOf(f, from); i >= 0; i = buf.indexOf(f, i + 1)) if (matchAt(buf, i, seq)) return i;
+  return -1;
+}
+const S_STREAM = te.encode('stream'), S_ENDSTREAM = te.encode('endstream'), S_TRAILER = te.encode('trailer'), S_ENDOBJ = te.encode('endobj');
+function endstreamAt(buf, pos) {
+  let p = pos;
+  for (let k = 0; k < 4 && p < buf.length && isWS(buf[p]); k++) p++;
+  return matchAt(buf, p, S_ENDSTREAM) || matchAt(buf, p, S_ENDOBJ);
+}
+
+/* Scan the whole file for "N G obj" headers. This does not rely on the
+ * cross-reference table, so it also works on damaged or oddly-written PDFs. */
+function scanFile(buf) {
+  const objs = new Map(), trailers = [];
+  const n = buf.length;
+  let i = 0;
+  while (i < n) {
+    const k = buf.indexOf(0x6F, i); // 'o'
+    if (k < 0) break;
+    i = k + 1;
+    if (buf[k + 1] !== 0x62 || buf[k + 2] !== 0x6A) continue; // "bj"
+    if (k + 3 < n && !(isWS(buf[k + 3]) || isDelim(buf[k + 3]))) continue;
+    let j = k - 1;
+    if (j < 0 || !isWS(buf[j])) continue;
+    while (j >= 0 && isWS(buf[j])) j--;
+    let e = j; while (j >= 0 && buf[j] >= 48 && buf[j] <= 57) j--;
+    if (j === e || e - j > 6) continue;
+    const gen = +latin1(buf, j + 1, e + 1);
+    if (j < 0 || !isWS(buf[j])) continue;
+    while (j >= 0 && isWS(buf[j])) j--;
+    e = j; while (j >= 0 && buf[j] >= 48 && buf[j] <= 57) j--;
+    if (j === e || e - j > 10) continue;
+    if (j >= 0 && !(isWS(buf[j]) || isDelim(buf[j]))) continue;
+    const num = +latin1(buf, j + 1, e + 1);
+    const start = j + 1;
+    try {
+      const lx = new Lexer(buf, k + 3, { num, gen });
+      const val = lx.value();
+      lx.skip();
+      const entry = { num, gen, pos: start, val, stream: null };
+      if (val instanceof Dict && matchAt(buf, lx.p, S_STREAM)) {
+        let p = lx.p + 6;
+        if (buf[p] === 13) { p++; if (buf[p] === 10) p++; } else if (buf[p] === 10) p++;
+        const L = val.get('Length');
+        let end = -1;
+        if (typeof L === 'number' && L >= 0 && p + L <= n && endstreamAt(buf, p + L)) end = p + L;
+        let es;
+        if (end >= 0) { es = findSeq(buf, S_ENDSTREAM, end); if (es < 0 || es - end > 8) es = end; }
+        else {
+          es = findSeq(buf, S_ENDSTREAM, p); if (es < 0) es = n;
+          end = es;
+          if (buf[end - 1] === 10) { end--; if (buf[end - 1] === 13) end--; } else if (buf[end - 1] === 13) end--;
+          if (end < p) end = p;
+          entry.guess = true;
+        }
+        entry.stream = { start: p, end, lenVal: L };
+        i = Math.max(i, es + 9);
+      } else {
+        i = Math.max(i, lx.p);
+      }
+      objs.set(num, entry); // later definitions (incremental updates) win
+      if (val instanceof Dict && isName(val.get('Type'), 'XRef')) trailers.push({ pos: start, dict: val });
+    } catch (err) { /* skip unparsable object */ }
+  }
+  let t = 0;
+  while ((t = findSeq(buf, S_TRAILER, t)) >= 0) {
+    try { const d = new Lexer(buf, t + 7, null).value(); if (d instanceof Dict) trailers.push({ pos: t, dict: d }); } catch (err) {}
+    t += 7;
+  }
+  trailers.sort((a, b) => a.pos - b.pos);
+  return { objs, trailers };
+}
+
+/* =====================================================================
+ * 3. Stream filters
+ * ===================================================================== */
+const LEN_BASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+const LEN_EXTRA = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+const DIST_BASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+const DIST_EXTRA = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+const CL_ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+function buildHuff(lengths, n) {
+  let max = 0;
+  for (let i = 0; i < n; i++) if (lengths[i] > max) max = lengths[i];
+  if (!max) return { table: new Int32Array(2), bits: 1 };
+  const count = new Uint16Array(16);
+  for (let i = 0; i < n; i++) count[lengths[i]]++;
+  count[0] = 0;
+  const next = new Uint16Array(16);
+  let code = 0;
+  for (let b = 1; b <= max; b++) { code = (code + count[b - 1]) << 1; next[b] = code; }
+  const size = 1 << max, table = new Int32Array(size);
+  for (let s = 0; s < n; s++) {
+    const len = lengths[s]; if (!len) continue;
+    let c = next[len]++, r = 0;
+    for (let k = 0; k < len; k++) { r = (r << 1) | (c & 1); c >>= 1; }
+    const v = (s << 4) | len;
+    for (let idx = r; idx < size; idx += 1 << len) table[idx] = v;
+  }
+  return { table, bits: max };
+}
+const EOFE = new Error('Truncated compressed data');
+let FIXED_L = null, FIXED_D = null;
+/* Tolerant inflate: accepts zlib or raw deflate, returns whatever could be
+ * decoded from truncated or slightly corrupt data. */
+function inflate(src) {
+  const n = src.length; let pos = 0;
+  if (n >= 2 && (src[0] & 15) === 8 && (((src[0] << 8) | src[1]) % 31) === 0) pos = 2;
+  let bb = 0, bc = 0, ph = 0;
+  let out = new Uint8Array(Math.max(4096, n * 4)), op = 0;
+  const need = (k) => { while (bc < k) { if (pos < n) bb |= src[pos++] << bc; else ph += 8; bc += 8; } };
+  const bits = (k) => { need(k); const v = bb & ((1 << k) - 1); bb >>>= k; bc -= k; if (bc < ph) throw EOFE; return v; };
+  const sym = (h) => { need(h.bits); const e = h.table[bb & ((1 << h.bits) - 1)]; const l = e & 15; if (!l) throw new Error('Invalid Huffman code'); bb >>>= l; bc -= l; if (bc < ph) throw EOFE; return e >> 4; };
+  const grow = (k) => { if (op + k > out.length) { let m = out.length * 2; while (m < op + k) m *= 2; const o = new Uint8Array(m); o.set(out.subarray(0, op)); out = o; } };
+  try {
+    let final;
+    do {
+      final = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        const drop = bc & 7; bb >>>= drop; bc -= drop;
+        const len = bits(16); bits(16);
+        grow(len);
+        for (let i = 0; i < len; i++) {
+          if (bc >= 8) out[op++] = bits(8);
+          else if (pos < n) out[op++] = src[pos++];
+          else throw EOFE;
+        }
+      } else if (type === 1 || type === 2) {
+        let L, D;
+        if (type === 1) {
+          if (!FIXED_L) {
+            const l = new Uint8Array(288); l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288);
+            FIXED_L = buildHuff(l, 288); FIXED_D = buildHuff(new Uint8Array(30).fill(5), 30);
+          }
+          L = FIXED_L; D = FIXED_D;
+        } else {
+          const hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4;
+          const cl = new Uint8Array(19);
+          for (let i = 0; i < hclen; i++) cl[CL_ORDER[i]] = bits(3);
+          const ch = buildHuff(cl, 19);
+          const total = hlit + hdist, lens = new Uint8Array(total);
+          let i = 0;
+          while (i < total) {
+            const s = sym(ch);
+            if (s < 16) lens[i++] = s;
+            else if (s === 16) { if (!i) throw new Error('Bad lengths'); const p = lens[i - 1]; let r = 3 + bits(2); while (r-- && i < total) lens[i++] = p; }
+            else if (s === 17) i = Math.min(total, i + 3 + bits(3));
+            else i = Math.min(total, i + 11 + bits(7));
+          }
+          L = buildHuff(lens.subarray(0, hlit), hlit);
+          D = buildHuff(lens.subarray(hlit), hdist);
+        }
+        for (;;) {
+          const s = sym(L);
+          if (s < 256) { if (op >= out.length) grow(1); out[op++] = s; }
+          else if (s === 256) break;
+          else {
+            const li = s - 257; if (li >= 29) throw new Error('Bad length code');
+            const len = LEN_BASE[li] + bits(LEN_EXTRA[li]);
+            const ds = sym(D); if (ds >= 30) throw new Error('Bad distance code');
+            const dist = DIST_BASE[ds] + bits(DIST_EXTRA[ds]);
+            if (dist > op) throw new Error('Bad distance');
+            grow(len);
+            let from = op - dist;
+            for (let k = 0; k < len; k++) out[op++] = out[from++];
+          }
+        }
+      } else throw new Error('Bad block type');
+    } while (!final);
+  } catch (err) {
+    if (op === 0) throw err;
+  }
+  return out.slice(0, op);
+}
+
+function lzwDecode(src, early = 1) {
+  let out = new Uint8Array(Math.max(4096, src.length * 3)), op = 0;
+  const prefix = new Int32Array(4096), suffix = new Uint8Array(4096), stack = new Uint8Array(4097);
+  for (let i = 0; i < 256; i++) { prefix[i] = -1; suffix[i] = i; }
+  let next = 258, codeLen = 9, prev = -1, buf = 0, cnt = 0, pos = 0;
+  for (;;) {
+    while (cnt < codeLen) { if (pos >= src.length) return out.slice(0, op); buf = ((buf << 8) | src[pos++]) & 0xFFFFFF; cnt += 8; }
+    const code = (buf >>> (cnt - codeLen)) & ((1 << codeLen) - 1);
+    cnt -= codeLen;
+    if (code === 256) { next = 258; codeLen = 9; prev = -1; continue; }
+    if (code === 257) break;
+    let oc;
+    if (code < 256 || (code >= 258 && code < next)) oc = code;
+    else if (code === next && prev >= 0) oc = prev;
+    else break;
+    let len = 0, c = oc;
+    while (c >= 0 && len < 4096) { stack[len++] = suffix[c]; c = prefix[c]; }
+    const first = stack[len - 1];
+    if (op + len + 1 > out.length) { const o = new Uint8Array(Math.max(out.length * 2, op + len + 1)); o.set(out.subarray(0, op)); out = o; }
+    for (let k = len - 1; k >= 0; k--) out[op++] = stack[k];
+    if (code === next) out[op++] = first;
+    if (prev >= 0 && next < 4096) { prefix[next] = prev; suffix[next] = first; next++; }
+    prev = code;
+    if (next + early >= (1 << codeLen) && codeLen < 12) codeLen++;
+  }
+  return out.slice(0, op);
+}
+
+function ascii85(src) {
+  const out = []; let g = 0, cnt = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === 126) break;
+    if (isWS(c)) continue;
+    if (c === 122 && cnt === 0) { out.push(0, 0, 0, 0); continue; }
+    if (c < 33 || c > 117) continue;
+    g = g * 85 + (c - 33); cnt++;
+    if (cnt === 5) { g >>>= 0; out.push(g >>> 24, (g >>> 16) & 255, (g >>> 8) & 255, g & 255); g = 0; cnt = 0; }
+  }
+  if (cnt > 1) {
+    for (let k = cnt; k < 5; k++) g = g * 85 + 84;
+    g >>>= 0;
+    const b = [g >>> 24, (g >>> 16) & 255, (g >>> 8) & 255, g & 255];
+    for (let k = 0; k < cnt - 1; k++) out.push(b[k]);
+  }
+  return Uint8Array.from(out);
+}
+function asciiHex(src) {
+  const out = new Uint8Array((src.length >> 1) + 1); let o = 0, hi = -1;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]; if (c === 62) break;
+    const v = hexVal(c); if (v < 0) continue;
+    if (hi < 0) hi = v; else { out[o++] = (hi << 4) | v; hi = -1; }
+  }
+  if (hi >= 0) out[o++] = hi << 4;
+  return out.slice(0, o);
+}
+function runLength(src) {
+  const out = []; let i = 0;
+  while (i < src.length) {
+    const L = src[i++];
+    if (L === 128) break;
+    if (L < 128) { for (let k = 0; k <= L && i < src.length; k++) out.push(src[i++]); }
+    else { const v = src[i++]; for (let k = 0; k < 257 - L; k++) out.push(v); }
+  }
+  return Uint8Array.from(out);
+}
+function predictor(data, p, doc) {
+  if (!(p instanceof Dict)) return data;
+  const pred = doc.num(p.get('Predictor')) || 1;
+  if (pred <= 1) return data;
+  const colors = doc.num(p.get('Colors')) || 1, bpc = doc.num(p.get('BitsPerComponent')) || 8, cols = doc.num(p.get('Columns')) || 1;
+  const bpp = Math.max(1, Math.ceil(colors * bpc / 8)), rb = Math.ceil(cols * colors * bpc / 8);
+  if (pred === 2) {
+    const out = data.slice(), rows = Math.floor(out.length / rb);
+    for (let r = 0; r < rows; r++) {
+      const o = r * rb;
+      if (bpc === 8) { for (let i = colors; i < rb; i++) out[o + i] = (out[o + i] + out[o + i - colors]) & 255; }
+      else if (bpc === 16) {
+        for (let i = colors * 2; i + 1 < rb; i += 2) {
+          const v = ((out[o + i] << 8) | out[o + i + 1]) + ((out[o + i - colors * 2] << 8) | out[o + i - colors * 2 + 1]);
+          out[o + i] = (v >> 8) & 255; out[o + i + 1] = v & 255;
+        }
+      } else {
+        const mask = (1 << bpc) - 1, total = cols * colors, prev = new Int32Array(colors);
+        for (let s = 0; s < total; s++) {
+          const bit = s * bpc, bi = o + (bit >> 3), sh = 8 - bpc - (bit & 7);
+          let v = (out[bi] >> sh) & mask;
+          const c = s % colors;
+          if (s >= colors) v = (v + prev[c]) & mask;
+          prev[c] = v;
+          out[bi] = (out[bi] & ~(mask << sh)) | (v << sh);
+        }
+      }
+    }
+    return out;
+  }
+  // PNG predictors (10..15): each row carries its own filter byte
+  const rows = Math.ceil(data.length / (rb + 1));
+  const out = new Uint8Array(rows * rb);
+  let prevRow = new Uint8Array(rb);
+  for (let r = 0; r < rows; r++) {
+    const s = r * (rb + 1), type = data[s], o = r * rb;
+    const row = out.subarray(o, o + rb);
+    row.set(data.subarray(s + 1, Math.min(data.length, s + 1 + rb)));
+    switch (type) {
+      case 1: for (let i = bpp; i < rb; i++) row[i] = (row[i] + row[i - bpp]) & 255; break;
+      case 2: for (let i = 0; i < rb; i++) row[i] = (row[i] + prevRow[i]) & 255; break;
+      case 3: for (let i = 0; i < rb; i++) row[i] = (row[i] + (((i >= bpp ? row[i - bpp] : 0) + prevRow[i]) >> 1)) & 255; break;
+      case 4: for (let i = 0; i < rb; i++) {
+        const a = i >= bpp ? row[i - bpp] : 0, b = prevRow[i], c = i >= bpp ? prevRow[i - bpp] : 0;
+        const pp = a + b - c, pa = Math.abs(pp - a), pb = Math.abs(pp - b), pc = Math.abs(pp - c);
+        row[i] = (row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 255;
+      } break;
+    }
+    prevRow = row;
+  }
+  return out;
+}
+
+const CODEC = { DCTDecode: 'DCT', DCT: 'DCT', JPXDecode: 'JPX', CCITTFaxDecode: 'CCITT', CCF: 'CCITT', JBIG2Decode: 'JBIG2' };
+function decodeFilters(data, filters, parms, doc) {
+  for (let k = 0; k < filters.length; k++) {
+    const f = filters[k], p = doc.resolve(parms[k]);
+    if (CODEC[f]) return { data, codec: CODEC[f], parms: p instanceof Dict ? p : null };
+    switch (f) {
+      case 'FlateDecode': case 'Fl': data = predictor(inflate(data), p, doc); break;
+      case 'LZWDecode': case 'LZW': {
+        const ec = p instanceof Dict && p.has('EarlyChange') ? doc.num(p.get('EarlyChange')) : 1;
+        data = predictor(lzwDecode(data, ec), p, doc); break;
+      }
+      case 'ASCII85Decode': case 'A85': data = ascii85(data); break;
+      case 'ASCIIHexDecode': case 'AHx': data = asciiHex(data); break;
+      case 'RunLengthDecode': case 'RL': data = runLength(data); break;
+      case 'Crypt': break;
+      default: throw new Error('Unsupported filter: ' + f);
+    }
+  }
+  return { data, codec: null, parms: null };
+}
+
+/* =====================================================================
+ * 4. Encryption (Standard security handler: RC4, AES-128, AES-256)
+ * ===================================================================== */
+class PasswordError extends Error {}
+const PW_PAD = new Uint8Array([0x28,0xBF,0x4E,0x5E,0x4E,0x75,0x8A,0x41,0x64,0x00,0x4E,0x56,0xFF,0xFA,0x01,0x08,0x2E,0x2E,0x00,0xB6,0xD0,0x68,0x3E,0x80,0x2F,0x0C,0xA9,0xFE,0x64,0x53,0x69,0x7A]);
+const MD5_K = (() => { const k = new Int32Array(64); for (let i = 0; i < 64; i++) k[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0; return k; })();
+const MD5_S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+function md5(data) {
+  const len = data.length, padLen = (((len + 8) >> 6) + 1) << 6;
+  const buf = new Uint8Array(padLen); buf.set(data); buf[len] = 0x80;
+  const bitsLo = (len << 3) >>> 0, bitsHi = Math.floor(len / 536870912);
+  for (let i = 0; i < 4; i++) { buf[padLen - 8 + i] = (bitsLo >>> (8 * i)) & 255; buf[padLen - 4 + i] = (bitsHi >>> (8 * i)) & 255; }
+  let a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+  const M = new Int32Array(16);
+  for (let o = 0; o < padLen; o += 64) {
+    for (let j = 0; j < 16; j++) M[j] = buf[o + 4 * j] | (buf[o + 4 * j + 1] << 8) | (buf[o + 4 * j + 2] << 16) | (buf[o + 4 * j + 3] << 24);
+    let A = a0, B = b0, Cc = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & Cc) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & Cc); g = (5 * i + 1) & 15; }
+      else if (i < 48) { F = B ^ Cc ^ D; g = (3 * i + 5) & 15; }
+      else { F = Cc ^ (B | ~D); g = (7 * i) & 15; }
+      F = (F + A + MD5_K[i] + M[g]) | 0;
+      A = D; D = Cc; Cc = B;
+      B = (B + ((F << MD5_S[i]) | (F >>> (32 - MD5_S[i])))) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + Cc) | 0; d0 = (d0 + D) | 0;
+  }
+  const out = new Uint8Array(16);
+  [a0, b0, c0, d0].forEach((v, i) => { for (let k = 0; k < 4; k++) out[i * 4 + k] = (v >>> (8 * k)) & 255; });
+  return out;
+}
+function rc4(key, data) {
+  const s = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) s[i] = i;
+  for (let i = 0, j = 0; i < 256; i++) { j = (j + s[i] + key[i % key.length]) & 255; const t = s[i]; s[i] = s[j]; s[j] = t; }
+  const out = new Uint8Array(data.length);
+  for (let k = 0, i = 0, j = 0; k < data.length; k++) {
+    i = (i + 1) & 255; j = (j + s[i]) & 255;
+    const t = s[i]; s[i] = s[j]; s[j] = t;
+    out[k] = data[k] ^ s[(s[i] + s[j]) & 255];
+  }
+  return out;
+}
+const subtle = () => {
+  if (!globalThis.crypto || !crypto.subtle) throw new Error('This browser does not allow AES decryption from this page (Web Crypto unavailable).');
+  return crypto.subtle;
+};
+const aesKey = (raw) => subtle().importKey('raw', raw, 'AES-CBC', false, ['encrypt', 'decrypt']);
+async function aesDecryptNoPad(key, iv, ct) {
+  ct = ct.subarray(0, ct.length - (ct.length % 16));
+  if (!ct.length) return ct;
+  const last = ct.subarray(ct.length - 16);
+  const extra = new Uint8Array(await subtle().encrypt({ name: 'AES-CBC', iv: last }, key, new Uint8Array(16).fill(16))).subarray(0, 16);
+  return new Uint8Array(await subtle().decrypt({ name: 'AES-CBC', iv }, key, concatBytes([ct, extra])));
+}
+async function aesDecryptPdf(rawKey, data) {
+  if (data.length < 32) return new Uint8Array(0);
+  const key = await aesKey(rawKey), iv = data.subarray(0, 16);
+  let ct = data.subarray(16); ct = ct.subarray(0, ct.length - (ct.length % 16));
+  try { return new Uint8Array(await subtle().decrypt({ name: 'AES-CBC', iv }, key, ct)); }
+  catch (err) {
+    const pt = await aesDecryptNoPad(key, iv, ct);
+    const pl = pt[pt.length - 1];
+    return pl >= 1 && pl <= 16 ? pt.subarray(0, pt.length - pl) : pt;
+  }
+}
+const sha = async (alg, d) => new Uint8Array(await subtle().digest(alg, d));
+async function hash2B(pw, salt, udata, R) {
+  let k = await sha('SHA-256', concatBytes([pw, salt, udata]));
+  if (R === 5) return k;
+  let e = new Uint8Array([0]), i = 0;
+  while (i < 64 || e[e.length - 1] > i - 32) {
+    const blk = concatBytes([pw, k, udata]), k1 = new Uint8Array(blk.length * 64);
+    for (let j = 0; j < 64; j++) k1.set(blk, j * blk.length);
+    const key = await subtle().importKey('raw', k.subarray(0, 16), 'AES-CBC', false, ['encrypt']);
+    e = new Uint8Array(await subtle().encrypt({ name: 'AES-CBC', iv: k.subarray(16, 32) }, key, k1)).subarray(0, k1.length);
+    let s = 0; for (let j = 0; j < 16; j++) s += e[j];
+    const r = s % 3;
+    k = await sha(r === 0 ? 'SHA-256' : r === 1 ? 'SHA-384' : 'SHA-512', e);
+    i++;
+  }
+  return k.subarray(0, 32);
+}
+const bytesEq = (a, b) => { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
+
+async function setupCrypt(doc, enc, idArr, password) {
+  enc = doc.resolve(enc);
+  if (!(enc instanceof Dict)) return null;
+  const filter = nameOf(enc.get('Filter'));
+  if (filter && filter !== 'Standard') throw new Error(`This PDF uses the “${filter}” security handler (certificate-based encryption), which isn’t supported.`);
+  const V = doc.num(enc.get('V')), R = doc.num(enc.get('R'));
+  const sb = (v) => { v = doc.resolve(v); return v instanceof PStr ? v.b : new Uint8Array(0); };
+  const O = sb(enc.get('O')), U = sb(enc.get('U')), P = doc.num(enc.get('P'));
+  idArr = doc.resolve(idArr);
+  const id0 = Array.isArray(idArr) && idArr.length ? sb(idArr[0]) : new Uint8Array(0);
+  const encMeta = doc.resolve(enc.get('EncryptMetadata')) !== false;
+  let stm = 'RC4', str = 'RC4', n;
+  if (V === 4 || V === 5) {
+    const cf = doc.resolve(enc.get('CF'));
+    const method = (nm) => {
+      if (!nm || nm === 'Identity') return 'None';
+      const d = cf instanceof Dict ? doc.resolve(cf.get(nm)) : null;
+      const cfm = d instanceof Dict ? nameOf(d.get('CFM')) : null;
+      return cfm === 'AESV2' ? 'AES' : cfm === 'AESV3' ? 'AES' : cfm === 'V2' ? 'RC4' : cfm === 'None' ? 'None' : (V === 5 ? 'AES' : 'RC4');
+    };
+    stm = method(nameOf(enc.get('StmF'))); str = method(nameOf(enc.get('StrF')));
+    n = V === 5 ? 32 : (doc.num(enc.get('Length')) || 128) / 8;
+  } else if (V === 1 || V === 2 || V === 0 || V === 3) {
+    n = V === 1 ? 5 : (doc.num(enc.get('Length')) || 40) / 8;
+  } else throw new Error('Unsupported encryption version V=' + V);
+  if (R === 2) n = 5;
+  if (V < 5) n = Math.min(16, Math.max(5, n | 0));
+  const pwStr = password || '';
+  let key = null;
+  if (R >= 5) {
+    const pw = te.encode(pwStr.normalize('NFKC')).subarray(0, 127), empty = new Uint8Array(0);
+    const UE = sb(enc.get('UE')), OE = sb(enc.get('OE')), u48 = U.subarray(0, 48);
+    if (bytesEq(await hash2B(pw, U.subarray(32, 40), empty, R), U.subarray(0, 32))) {
+      key = await aesDecryptNoPad(await aesKey(await hash2B(pw, U.subarray(40, 48), empty, R)), new Uint8Array(16), UE);
+    } else if (bytesEq(await hash2B(pw, O.subarray(32, 40), u48, R), O.subarray(0, 32))) {
+      key = await aesDecryptNoPad(await aesKey(await hash2B(pw, O.subarray(40, 48), u48, R)), new Uint8Array(16), OE);
+    } else throw new PasswordError();
+  } else {
+    const pwBytes = Uint8Array.from(Array.from(pwStr, ch => ch.charCodeAt(0) & 255)).subarray(0, 32);
+    const padPw = (b) => concatBytes([b, PW_PAD.subarray(0, 32 - b.length)]);
+    const computeKey = (padded) => {
+      const pb = new Uint8Array([P & 255, (P >> 8) & 255, (P >> 16) & 255, (P >>> 24) & 255]);
+      let h = md5(concatBytes([padded, O.subarray(0, 32), pb, id0, (R >= 4 && !encMeta) ? new Uint8Array([255, 255, 255, 255]) : new Uint8Array(0)]));
+      if (R >= 3) for (let i = 0; i < 50; i++) h = md5(h.subarray(0, n));
+      return h.subarray(0, n);
+    };
+    const checkUser = (k) => {
+      if (R === 2) return bytesEq(rc4(k, PW_PAD), U.subarray(0, 32));
+      let x = rc4(k, md5(concatBytes([PW_PAD, id0])));
+      for (let i = 1; i <= 19; i++) x = rc4(k.map(b => b ^ i), x);
+      return bytesEq(x.subarray(0, 16), U.subarray(0, 16));
+    };
+    const k1 = computeKey(padPw(pwBytes));
+    if (checkUser(k1)) key = k1;
+    else {
+      let h = md5(padPw(pwBytes));
+      if (R >= 3) for (let i = 0; i < 50; i++) h = md5(h);
+      const ok = h.subarray(0, n);
+      let x = O.subarray(0, 32);
+      if (R === 2) x = rc4(ok, x);
+      else for (let i = 19; i >= 0; i--) x = rc4(ok.map(b => b ^ i), x);
+      const k2 = computeKey(x);
+      if (checkUser(k2)) key = k2; else throw new PasswordError();
+    }
+  }
+  const objKey = (num, gen, aes) => {
+    if (V === 5) return key;
+    const k = concatBytes([key, new Uint8Array([num & 255, (num >> 8) & 255, (num >> 16) & 255, gen & 255, (gen >> 8) & 255]), aes ? new Uint8Array([0x73, 0x41, 0x6C, 0x54]) : new Uint8Array(0)]);
+    return md5(k).subarray(0, Math.min(n + 5, 16));
+  };
+  const dec = async (method, data, num, gen) => {
+    if (method === 'None') return data;
+    if (method === 'RC4') return rc4(objKey(num, gen, false), data);
+    return aesDecryptPdf(objKey(num, gen, true), data);
+  };
+  return {
+    stream: (data, num, gen) => dec(stm, data, num, gen),
+    string: (data, num, gen) => dec(str, data, num, gen),
+  };
+}
+
+/* =====================================================================
+ * 5. The document
+ * ===================================================================== */
+class PDFDoc {
+  constructor(buf) {
+    this.buf = buf;
+    const { objs, trailers } = scanFile(buf);
+    this.objs = objs; this.trailers = trailers; this.crypt = null; this.encNum = -1;
+  }
+  async init(password) {
+    let root = null, enc = null, id = null;
+    for (const t of this.trailers) {
+      const d = t.dict;
+      if (d.get('Root')) root = d.get('Root');
+      if (d.has('Encrypt')) enc = d.get('Encrypt');
+      if (d.get('ID')) id = d.get('ID');
+    }
+    this.rootRef = root;
+    this.crypt = null;
+    if (enc) {
+      if (enc instanceof Ref) this.encNum = enc.num;
+      this.crypt = await setupCrypt(this, enc, id, password);
+    }
+    await this.expandObjStms();
+    if (!(this.resolve(this.rootRef) instanceof Dict)) {
+      for (const e of this.objs.values()) if (e.val instanceof Dict && isName(e.val.get('Type'), 'Catalog')) this.rootRef = new Ref(e.num, e.gen);
+    }
+  }
+  resolve(v) { for (let d = 0; v instanceof Ref && d < 32; d++) { const e = this.objs.get(v.num); v = e ? e.val : null; } return v instanceof Ref ? null : v; }
+  num(v) { v = this.resolve(v); return typeof v === 'number' ? v : 0; }
+  entry(v) { return v instanceof Ref ? this.objs.get(v.num) || null : null; }
+  streamEntry(v) { const e = this.entry(v); return e && e.stream ? e : null; }
+  range(e) {
+    const s = e.stream;
+    if (e.guess && s.lenVal instanceof Ref) {
+      const L = this.resolve(s.lenVal);
+      if (typeof L === 'number' && L >= 0 && s.start + L <= this.buf.length && endstreamAt(this.buf, s.start + L)) return [s.start, s.start + L];
+    }
+    return [s.start, s.end];
+  }
+  async rawStream(e) {
+    const [a, b] = this.range(e);
+    let d = this.buf.subarray(a, b);
+    if (this.crypt && e.num !== this.encNum && !isName(e.val.get('Type'), 'XRef')) {
+      const f = this.filterList(e.val);
+      if (!f.filters.includes('Crypt')) d = await this.crypt.stream(d, e.num, e.gen);
+    }
+    return d;
+  }
+  filterList(d) {
+    let f = this.resolve(d.get('Filter') ?? d.get('F')), p = this.resolve(d.get('DecodeParms') ?? d.get('DP'));
+    if (f instanceof Name) f = [f]; if (!Array.isArray(f)) f = [];
+    if (!Array.isArray(p)) p = [p];
+    return { filters: f.map(x => nameOf(this.resolve(x))).filter(Boolean), parms: p };
+  }
+  async decodeStream(e) {
+    const raw = await this.rawStream(e);
+    const { filters, parms } = this.filterList(e.val);
+    return decodeFilters(raw, filters, parms, this);
+  }
+  async strBytes(v) {
+    const s = v instanceof Ref ? this.resolve(v) : v;
+    if (!(s instanceof PStr)) return null;
+    if (this.crypt && s.ctx && s.ctx.num !== this.encNum) return this.crypt.string(s.b, s.ctx.num, s.ctx.gen);
+    return s.b;
+  }
+  async expandObjStms() {
+    const list = [...this.objs.values()].filter(e => e.stream && !e.inStm && isName(e.val.get('Type'), 'ObjStm')).sort((a, b) => a.pos - b.pos);
+    for (const os of list) {
+      let data;
+      try { data = (await this.decodeStream(os)).data; } catch (err) { continue; }
+      const cnt = this.num(os.val.get('N')), first = this.num(os.val.get('First'));
+      const lx = new Lexer(data, 0, null), pairs = [];
+      for (let k = 0; k < cnt; k++) { const a = lx.token(), b = lx.token(); if (typeof a !== 'number' || typeof b !== 'number') break; pairs.push([a, b]); }
+      for (const [num, off] of pairs) {
+        const ex = this.objs.get(num);
+        if (ex && ex.pos > os.pos) continue;
+        try { this.objs.set(num, { num, gen: 0, pos: os.pos + 0.5, val: new Lexer(data, first + off, null).value(), stream: null, inStm: true }); } catch (err) {}
+      }
+    }
+  }
+}
+
+/* Walk the page tree to learn which page(s) each image appears on. */
+function mapImages(doc) {
+  const placed = new Map(); let order = 0;
+  const thumbs = new Set();
+  const root = doc.resolve(doc.rootRef);
+  const record = (num, page) => { let p = placed.get(num); if (!p) placed.set(num, p = { order: order++, pages: new Set() }); p.pages.add(page); };
+  let pageNo = 0;
+  const visitedNodes = new Set();
+  const visitX = (ref, page, seen, depth) => {
+    const e = doc.streamEntry(ref); if (!e || depth > 40) return;
+    const d = e.val, st = nameOf(d.get('Subtype'));
+    if (st === 'Image') record(e.num, page);
+    else if ((st === 'Form' || d.has('PatternType')) && !seen.has(e.num)) { seen.add(e.num); scanRes(d.get('Resources'), page, seen, depth + 1); }
+  };
+  const scanRes = (res, page, seen, depth) => {
+    const r = doc.resolve(res); if (!(r instanceof Dict) || depth > 40) return;
+    for (const key of ['XObject', 'Pattern']) {
+      const x = doc.resolve(r.get(key));
+      if (x instanceof Dict) for (const k of x.keys()) visitX(x.get(k), page, seen, depth);
+    }
+    const gs = doc.resolve(r.get('ExtGState'));
+    if (gs instanceof Dict) for (const k of gs.keys()) {
+      const g = doc.resolve(gs.get(k)); const sm = g instanceof Dict ? doc.resolve(g.get('SMask')) : null;
+      if (sm instanceof Dict) visitX(sm.get('G'), page, seen, depth);
+    }
+  };
+  const walk = (ref, inhRes, depth) => {
+    if (depth > 64) return;
+    if (ref instanceof Ref) { if (visitedNodes.has(ref.num)) return; visitedNodes.add(ref.num); }
+    const node = doc.resolve(ref); if (!(node instanceof Dict)) return;
+    const res = node.has('Resources') ? node.get('Resources') : inhRes;
+    const kids = doc.resolve(node.get('Kids'));
+    if (Array.isArray(kids) && !isName(node.get('Type'), 'Page')) { for (const k of kids) walk(k, res, depth + 1); return; }
+    const page = ++pageNo, seen = new Set();
+    scanRes(res, page, seen, 0);
+    const th = node.get('Thumb'); if (th instanceof Ref) thumbs.add(th.num);
+    const annots = doc.resolve(node.get('Annots'));
+    if (Array.isArray(annots)) for (const a of annots) {
+      const ad = doc.resolve(a), ap = ad instanceof Dict ? doc.resolve(ad.get('AP')) : null;
+      if (!(ap instanceof Dict)) continue;
+      for (const k of ['N', 'R', 'D']) {
+        const v = ap.get(k);
+        if (v instanceof Ref) visitX(v, page, seen, 0);
+        else { const dd = doc.resolve(v); if (dd instanceof Dict) for (const s of dd.keys()) visitX(dd.get(s), page, seen, 0); }
+      }
+    }
+  };
+  if (root instanceof Dict) walk(root.get('Pages'), null, 0);
+  return { placed, thumbs, pageCount: pageNo };
+}
+
+/* =====================================================================
+ * 6. Colour spaces and functions
+ * ===================================================================== */
+async function loadFunction(doc, v, depth = 0) {
+  if (depth > 8) return null;
+  const rv = doc.resolve(v);
+  if (Array.isArray(rv)) {
+    const fs = []; for (const x of rv) { const f = await loadFunction(doc, x, depth + 1); if (!f) return null; fs.push(f); }
+    return (x) => fs.flatMap(f => f(x));
+  }
+  const d = rv instanceof Dict ? rv : null;
+  if (!d) return null;
+  const e = doc.streamEntry(v);
+  const arr = (k) => { const a = doc.resolve(d.get(k)); return Array.isArray(a) ? a.map(x => doc.num(x)) : null; };
+  const domain = arr('Domain') || [0, 1], range = arr('Range');
+  const clipIn = (x) => x.map((xi, i) => domain.length > 2 * i + 1 ? Math.min(Math.max(xi, domain[2 * i]), domain[2 * i + 1]) : xi);
+  const clipOut = (y) => range ? y.map((yi, i) => range.length > 2 * i + 1 ? Math.min(Math.max(yi, range[2 * i]), range[2 * i + 1]) : yi) : y;
+  const type = doc.num(d.get('FunctionType'));
+  if (type === 2) {
+    const c0 = arr('C0') || [0], c1 = arr('C1') || [1], ex = doc.num(d.get('N')) || 1;
+    return (x) => { const t = Math.pow(clipIn(x)[0], ex); return clipOut(c0.map((a, i) => a + t * (c1[i] - a))); };
+  }
+  if (type === 3) {
+    const fns = doc.resolve(d.get('Functions')) || [], bounds = arr('Bounds') || [], encode = arr('Encode') || [];
+    const sub = []; for (const f of fns) sub.push(await loadFunction(doc, f, depth + 1));
+    return (x) => {
+      const t = clipIn(x)[0]; let i = 0;
+      while (i < bounds.length && t >= bounds[i]) i++;
+      const lo = i === 0 ? domain[0] : bounds[i - 1], hi = i === bounds.length ? domain[1] : bounds[i];
+      const e0 = encode[2 * i] ?? 0, e1 = encode[2 * i + 1] ?? 1;
+      const tt = hi === lo ? e0 : e0 + (t - lo) * (e1 - e0) / (hi - lo);
+      return sub[i] ? clipOut(sub[i]([tt])) : [0];
+    };
+  }
+  if (!e) return null;
+  const data = (await doc.decodeStream(e)).data;
+  if (type === 0) {
+    const size = arr('Size') || [2], bps = doc.num(d.get('BitsPerSample')) || 8, m = size.length;
+    const nOut = range ? range.length / 2 : 1;
+    const encode = arr('Encode') || size.flatMap(s => [0, s - 1]), decode = arr('Decode') || range || [0, 1];
+    const maxS = Math.pow(2, bps) - 1;
+    const sample = (idx) => {
+      const bit = idx * bps; let v = 0;
+      for (let b = 0; b < bps; b++) { const bb = bit + b; v = v * 2 + ((data[bb >> 3] >> (7 - (bb & 7))) & 1); }
+      return v;
+    };
+    return (x) => {
+      x = clipIn(x);
+      const pos = [], frac = [];
+      for (let i = 0; i < m; i++) {
+        const d0 = domain[2 * i], d1 = domain[2 * i + 1];
+        let ev = encode[2 * i] + (x[i] - d0) * (encode[2 * i + 1] - encode[2 * i]) / ((d1 - d0) || 1);
+        ev = Math.min(Math.max(ev, 0), size[i] - 1);
+        pos.push(Math.floor(ev)); frac.push(ev - Math.floor(ev));
+      }
+      const out = [];
+      for (let j = 0; j < nOut; j++) {
+        const at = (p) => { let idx = 0, mul = 1; for (let i = 0; i < m; i++) { idx += Math.min(p[i], size[i] - 1) * mul; mul *= size[i]; } return sample(idx * nOut + j); };
+        let s = at(pos);
+        if (m === 1 && frac[0] > 0) s = s + (at([pos[0] + 1]) - s) * frac[0];
+        out.push(decode[2 * j] + s * (decode[2 * j + 1] - decode[2 * j]) / maxS);
+      }
+      return clipOut(out);
+    };
+  }
+  if (type === 4) {
+    const code = parsePS(latin1(data));
+    return (x) => { const st = clipIn(x).slice(); runPS(code, st); return clipOut(range ? st.slice(st.length - range.length / 2) : st); };
+  }
+  return null;
+}
+function parsePS(s) {
+  let i = s.indexOf('{') + 1;
+  const block = () => {
+    const out = [];
+    while (i < s.length) {
+      const c = s[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === '{') { i++; out.push({ b: block() }); continue; }
+      if (c === '}') { i++; return out; }
+      let j = i; while (j < s.length && !/[\s{}]/.test(s[j])) j++;
+      const t = s.slice(i, j); i = j;
+      const v = Number(t);
+      out.push(t !== '' && !isNaN(v) ? v : t === 'true' ? true : t === 'false' ? false : t);
+    }
+    return out;
+  };
+  return block();
+}
+function runPS(code, st) {
+  const pop = () => st.pop();
+  for (let k = 0; k < code.length; k++) {
+    const t = code[k];
+    if (typeof t === 'number' || typeof t === 'boolean') { st.push(t); continue; }
+    if (t && t.b) {
+      if (code[k + 1] === 'if') { if (pop()) runPS(t.b, st); k++; }
+      else if (code[k + 1] && code[k + 1].b && code[k + 2] === 'ifelse') { runPS(pop() ? t.b : code[k + 1].b, st); k += 2; }
+      continue;
+    }
+    let a, b;
+    switch (t) {
+      case 'abs': st.push(Math.abs(pop())); break;
+      case 'add': b = pop(); a = pop(); st.push(a + b); break;
+      case 'sub': b = pop(); a = pop(); st.push(a - b); break;
+      case 'mul': b = pop(); a = pop(); st.push(a * b); break;
+      case 'div': b = pop(); a = pop(); st.push(b === 0 ? 0 : a / b); break;
+      case 'idiv': b = pop(); a = pop(); st.push(b === 0 ? 0 : Math.trunc(a / b)); break;
+      case 'mod': b = pop(); a = pop(); st.push(b === 0 ? 0 : a % b); break;
+      case 'neg': st.push(-pop()); break;
+      case 'atan': b = pop(); a = pop(); { let r = Math.atan2(a, b) * 180 / Math.PI; if (r < 0) r += 360; st.push(r); } break;
+      case 'ceiling': st.push(Math.ceil(pop())); break;
+      case 'floor': st.push(Math.floor(pop())); break;
+      case 'round': st.push(Math.round(pop())); break;
+      case 'truncate': case 'cvi': st.push(Math.trunc(pop())); break;
+      case 'cvr': break;
+      case 'cos': st.push(Math.cos(pop() * Math.PI / 180)); break;
+      case 'sin': st.push(Math.sin(pop() * Math.PI / 180)); break;
+      case 'sqrt': st.push(Math.sqrt(pop())); break;
+      case 'exp': b = pop(); a = pop(); st.push(Math.pow(a, b)); break;
+      case 'ln': st.push(Math.log(pop())); break;
+      case 'log': st.push(Math.log10(pop())); break;
+      case 'and': b = pop(); a = pop(); st.push(typeof a === 'boolean' ? a && b : a & b); break;
+      case 'or': b = pop(); a = pop(); st.push(typeof a === 'boolean' ? a || b : a | b); break;
+      case 'xor': b = pop(); a = pop(); st.push(typeof a === 'boolean' ? a !== b : a ^ b); break;
+      case 'not': a = pop(); st.push(typeof a === 'boolean' ? !a : ~a); break;
+      case 'bitshift': b = pop(); a = pop(); st.push(b >= 0 ? a << b : a >> -b); break;
+      case 'eq': b = pop(); a = pop(); st.push(a === b); break;
+      case 'ne': b = pop(); a = pop(); st.push(a !== b); break;
+      case 'ge': b = pop(); a = pop(); st.push(a >= b); break;
+      case 'gt': b = pop(); a = pop(); st.push(a > b); break;
+      case 'le': b = pop(); a = pop(); st.push(a <= b); break;
+      case 'lt': b = pop(); a = pop(); st.push(a < b); break;
+      case 'dup': st.push(st[st.length - 1]); break;
+      case 'pop': pop(); break;
+      case 'exch': b = pop(); a = pop(); st.push(b, a); break;
+      case 'copy': { const n = pop(); st.push(...st.slice(st.length - n)); } break;
+      case 'index': { const n = pop(); st.push(st[st.length - 1 - n]); } break;
+      case 'roll': {
+        const j = pop(), n = pop(); if (n <= 0) break;
+        const part = st.splice(st.length - n, n), s = ((j % n) + n) % n;
+        st.push(...part.slice(n - s), ...part.slice(0, n - s));
+      } break;
+    }
+  }
+}
+
+async function resolveCS(doc, v, depth = 0) {
+  if (depth > 8) return null;
+  v = doc.resolve(v);
+  if (v instanceof Name) {
+    switch (v.n) {
+      case 'DeviceGray': case 'G': case 'CalGray': return { kind: 'gray', n: 1, label: 'Gray' };
+      case 'DeviceRGB': case 'RGB': case 'CalRGB': return { kind: 'rgb', n: 3, label: 'RGB' };
+      case 'DeviceCMYK': case 'CMYK': return { kind: 'cmyk', n: 4, label: 'CMYK' };
+      default: return null;
+    }
+  }
+  if (!Array.isArray(v) || !v.length) return null;
+  const fam = nameOf(doc.resolve(v[0]));
+  switch (fam) {
+    case 'CalGray': return { kind: 'gray', n: 1, label: 'Gray' };
+    case 'CalRGB': return { kind: 'rgb', n: 3, label: 'RGB' };
+    case 'Lab': {
+      const d = doc.resolve(v[1]);
+      const a = (k, def) => { const x = d instanceof Dict ? doc.resolve(d.get(k)) : null; return Array.isArray(x) ? x.map(y => doc.num(y)) : def; };
+      return { kind: 'lab', n: 3, wp: a('WhitePoint', [0.9505, 1, 1.089]), range: a('Range', [-100, 100, -100, 100]), label: 'Lab' };
+    }
+    case 'ICCBased': {
+      const e = doc.streamEntry(v[1]);
+      const d = e ? e.val : doc.resolve(v[1]);
+      const n = d instanceof Dict ? doc.num(d.get('N')) : 0;
+      let icc = null;
+      if (e) { try { const r = await doc.decodeStream(e); if (!r.codec) icc = r.data; } catch (err) {} }
+      const alt = d instanceof Dict && d.get('Alternate') ? await resolveCS(doc, d.get('Alternate'), depth + 1) : null;
+      const kind = n === 1 ? 'gray' : n === 3 ? 'rgb' : n === 4 ? 'cmyk' : alt ? alt.kind : null;
+      if (!kind) return alt;
+      if (alt && alt.kind === 'lab' && n === 3) return { ...alt, icc: null, label: 'ICC Lab' };
+      return { kind, n: n || (alt && alt.n), icc, label: 'ICC ' + (kind === 'gray' ? 'Gray' : kind.toUpperCase()) };
+    }
+    case 'Indexed': case 'I': {
+      const base = await resolveCS(doc, v[1], depth + 1);
+      if (!base) return null;
+      const hival = Math.max(0, Math.min(255, doc.num(v[2])));
+      let lookup = null;
+      const lk = v[3];
+      const se = doc.streamEntry(lk);
+      if (se) { try { lookup = (await doc.decodeStream(se)).data; } catch (err) {} }
+      else lookup = await doc.strBytes(lk);
+      if (!lookup) return null;
+      return { kind: 'indexed', n: 1, base, hival, lookup, label: 'Indexed ' + base.label };
+    }
+    case 'Separation': case 'DeviceN': {
+      const isSep = fam === 'Separation';
+      const names = isSep ? [nameOf(doc.resolve(v[1])) || '?'] : (doc.resolve(v[1]) || []).map(x => nameOf(doc.resolve(x)) || '?');
+      const alt = await resolveCS(doc, v[2], depth + 1);
+      let fn = null; try { fn = await loadFunction(doc, v[3]); } catch (err) {}
+      return { kind: 'sep', n: names.length, names, alt, fn, label: (isSep ? 'Spot ' : 'DeviceN ') + names.join('+') };
+    }
+    case 'Pattern': return null;
+    default: return resolveCS(doc, v[0], depth + 1);
+  }
+}
+
+function labToRGB(L, a, b, wp, out) {
+  const fy = (L + 16) / 116, fx = fy + a / 500, fz = fy - b / 200;
+  const g = (t) => t > 6 / 29 ? t * t * t : 3 * (6 / 29) * (6 / 29) * (t - 4 / 29);
+  // adapt to D50 (von Kries), then D50 -> linear sRGB
+  const X = g(fx) * 0.9642, Y = g(fy), Z = g(fz) * 0.8249;
+  const lin = [3.1338561 * X - 1.6168667 * Y - 0.4906146 * Z, -0.9787684 * X + 1.9161415 * Y + 0.0334540 * Z, 0.0719453 * X - 0.2289914 * Y + 1.4052427 * Z];
+  for (let i = 0; i < 3; i++) { const c = clamp01(lin[i]); out[i] = c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055; }
+}
+/* Convert colour components (already mapped through /Decode) to RGB 0..1 */
+function colorFn(cs) {
+  switch (cs.kind) {
+    case 'gray': return (c, o) => { o[0] = o[1] = o[2] = c[0]; };
+    case 'rgb': return (c, o) => { o[0] = c[0]; o[1] = c[1]; o[2] = c[2]; };
+    case 'cmyk': return (c, o) => { const k = 1 - clamp01(c[3]); o[0] = (1 - clamp01(c[0])) * k; o[1] = (1 - clamp01(c[1])) * k; o[2] = (1 - clamp01(c[2])) * k; };
+    case 'lab': return (c, o) => labToRGB(c[0], c[1], c[2], cs.wp, o);
+    case 'sep': {
+      const alt = cs.alt ? colorFn(cs.alt) : null;
+      if (cs.fn && alt) return (c, o) => { let r; try { r = cs.fn(Array.from(c)); } catch (err) { r = null; } if (r) alt(r, o); else o[0] = o[1] = o[2] = 1 - clamp01(c[0]); };
+      if (cs.n === 4) return colorFn({ kind: 'cmyk' });
+      return (c, o) => { o[0] = o[1] = o[2] = 1 - clamp01(c[0]); };
+    }
+  }
+  return (c, o) => { o[0] = o[1] = o[2] = c[0]; };
+}
+const defaultDecode = (cs, bpc) => {
+  if (cs.kind === 'indexed') return [0, (1 << bpc) - 1];
+  if (cs.kind === 'lab') return [0, 100, cs.range[0], cs.range[1], cs.range[2], cs.range[3]];
+  return Array.from({ length: cs.n * 2 }, (_, i) => i & 1);
+};
+
+/* =====================================================================
+ * 7. Pixel assembly
+ * ===================================================================== */
+function unpackSamples(data, w, h, ncomp, bpc) {
+  const spr = w * ncomp, rb = Math.ceil(spr * bpc / 8), total = spr * h;
+  const out = bpc === 16 ? new Uint16Array(total) : new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const p = y * rb, base = y * spr;
+    if (bpc === 8) { const row = data.subarray(p, Math.min(data.length, p + spr)); out.set(row, base); }
+    else if (bpc === 16) { for (let i = 0; i < spr; i++) { const q = p + 2 * i; out[base + i] = q + 1 < data.length ? (data[q] << 8) | data[q + 1] : 0; } }
+    else {
+      const mask = (1 << bpc) - 1;
+      for (let i = 0, bit = 0; i < spr; i++, bit += bpc) {
+        const q = p + (bit >> 3);
+        out[base + i] = q < data.length ? (data[q] >> (8 - bpc - (bit & 7))) & mask : 0;
+      }
+    }
+  }
+  return out;
+}
+const padRows = (data, rb, h) => { if (data.length >= rb * h) return data.subarray(0, rb * h); const o = new Uint8Array(rb * h); o.set(data); return o; };
+
+async function decodeJpeg(bytes) {
+  const blob = new Blob([bytes], { type: 'image/jpeg' });
+  let bmp;
+  try { bmp = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); }
+  catch (err) { bmp = await createImageBitmap(blob); }
+  const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0);
+  const id = ctx.getImageData(0, 0, bmp.width, bmp.height);
+  bmp.close && bmp.close();
+  return { w: id.width, h: id.height, rgba: id.data };
+}
+
+/* Get a mask image's values as alpha (0..65535), resampled to w×h. */
+async function maskAlpha(doc, d, w, h) {
+  const smRef = d.get('SMask');
+  const se = doc.streamEntry(smRef);
+  if (se) {
+    const sd = se.val;
+    let sw = doc.num(sd.get('Width')), sh = doc.num(sd.get('Height')), sbpc = doc.num(sd.get('BitsPerComponent')) || 8;
+    const dec = await doc.decodeStream(se);
+    let samples, maxv;
+    if (dec.codec === 'DCT') {
+      const px = await decodeJpeg(dec.data); sw = px.w; sh = px.h; maxv = 255;
+      samples = new Uint8Array(sw * sh); for (let i = 0; i < samples.length; i++) samples[i] = px.rgba[i * 4];
+    } else if (dec.codec) return { warn: 'transparency mask uses ' + dec.codec + ' (not supported)' };
+    else { samples = unpackSamples(dec.data, sw, sh, 1, sbpc); maxv = sbpc === 16 ? 65535 : (1 << sbpc) - 1; }
+    const dc = doc.resolve(sd.get('Decode')); const d0 = Array.isArray(dc) ? doc.num(dc[0]) : 0, d1 = Array.isArray(dc) ? doc.num(dc[1]) : 1;
+    const matte = doc.resolve(sd.get('Matte'));
+    return { alpha: resample(samples, sw, sh, w, h, (s) => Math.round(clamp01(d0 + s * (d1 - d0) / maxv) * 65535)), matte: Array.isArray(matte) ? matte.map(x => doc.num(x)) : null };
+  }
+  const mk = doc.streamEntry(d.get('Mask'));
+  if (mk) {
+    const md = mk.val;
+    const mw = doc.num(md.get('Width')), mh = doc.num(md.get('Height'));
+    const dec = await doc.decodeStream(mk);
+    if (dec.codec) return { warn: 'stencil mask uses ' + dec.codec + ' (not supported)' };
+    const samples = unpackSamples(dec.data, mw, mh, 1, 1);
+    const dc = doc.resolve(md.get('Decode')); const inv = Array.isArray(dc) && doc.num(dc[0]) === 1;
+    return { alpha: resample(samples, mw, mh, w, h, (s) => ((s ^ (inv ? 1 : 0)) ? 0 : 65535)) };
+  }
+  return null;
+}
+function resample(src, sw, sh, w, h, map) {
+  const out = new Uint16Array(w * h);
+  const lut = new Map();
+  const m = (s) => { let v = lut.get(s); if (v === undefined) { v = map(s); lut.set(s, v); } return v; };
+  if (sw === w && sh === h) { for (let i = 0; i < out.length; i++) out[i] = m(src[i]); return out; }
+  for (let y = 0; y < h; y++) {
+    const sy = Math.min(sh - 1, Math.floor((y + 0.5) * sh / h)) * sw;
+    for (let x = 0; x < w; x++) out[y * w + x] = m(src[sy + Math.min(sw - 1, Math.floor((x + 0.5) * sw / w))]);
+  }
+  return out;
+}
+
+/* General path: anything -> 8/16-bit gray/RGB (+alpha) raw rows for PNG. */
+function assemble({ samples, w, h, ncomp, bpc, cs, decode, alpha, colorKey, matte }) {
+  const maxv = bpc === 16 ? 65535 : (1 << bpc) - 1;
+  const indexed = cs.kind === 'indexed';
+  const outGray = cs.kind === 'gray' || (indexed && cs.base.kind === 'gray');
+  const depth = bpc === 16 && (cs.kind === 'gray' || cs.kind === 'rgb') ? 16 : 8;
+  const hasA = !!(alpha || colorKey);
+  const oc = (outGray ? 1 : 3) + (hasA ? 1 : 0), omax = depth === 16 ? 65535 : 255, bps = depth / 8;
+  const raw = new Uint8Array(w * h * oc * bps);
+  // per-component decode tables
+  const dec = [];
+  for (let c = 0; c < ncomp; c++) {
+    const d0 = decode[2 * c] ?? 0, d1 = decode[2 * c + 1] ?? 1;
+    if (bpc <= 8) { const t = new Float64Array(maxv + 1); for (let s = 0; s <= maxv; s++) t[s] = d0 + s * (d1 - d0) / maxv; dec.push(t); }
+    else dec.push({ d0, k: (d1 - d0) / maxv });
+  }
+  let palette = null;
+  if (indexed) {
+    const b = cs.base, nb = b.n, pf = colorFn(b), bd = defaultDecode(b, 8), tmp = new Float64Array(nb), o = new Float64Array(3);
+    palette = new Float64Array((cs.hival + 1) * 3);
+    for (let i = 0; i <= cs.hival; i++) {
+      for (let c = 0; c < nb; c++) tmp[c] = bd[2 * c] + (cs.lookup[i * nb + c] ?? 0) / 255 * (bd[2 * c + 1] - bd[2 * c]);
+      pf(tmp, o); palette.set(o, i * 3);
+    }
+  }
+  const fn = indexed ? null : colorFn(cs);
+  const useCache = cs.kind === 'sep' || cs.kind === 'lab';
+  const cache = useCache ? new Map() : null;
+  const comps = new Float64Array(ncomp), rgb = new Float64Array(3);
+  const put = (idx, v) => {
+    if (bps === 1) raw[idx] = Math.round(clamp01(v) * 255);
+    else { const x = Math.round(clamp01(v) * 65535); raw[idx * 2] = x >> 8; raw[idx * 2 + 1] = x & 255; }
+  };
+  const npx = w * h;
+  for (let p = 0; p < npx; p++) {
+    const sb = p * ncomp;
+    let a = 1;
+    if (alpha) a = alpha[p] / 65535;
+    if (colorKey) {
+      let inside = true;
+      for (let c = 0; c < ncomp; c++) { const s = samples[sb + c]; if (s < colorKey[2 * c] || s > colorKey[2 * c + 1]) { inside = false; break; } }
+      if (inside) a = 0;
+    }
+    if (indexed) {
+      const v = dec[0] instanceof Float64Array ? dec[0][samples[sb]] : dec[0].d0 + samples[sb] * dec[0].k;
+      const i = Math.max(0, Math.min(cs.hival, Math.round(v))) * 3;
+      rgb[0] = palette[i]; rgb[1] = palette[i + 1]; rgb[2] = palette[i + 2];
+    } else {
+      for (let c = 0; c < ncomp; c++) comps[c] = bpc <= 8 ? dec[c][samples[sb + c]] : dec[c].d0 + samples[sb + c] * dec[c].k;
+      if (matte && a > 0 && a < 1) for (let c = 0; c < ncomp; c++) comps[c] = (comps[c] - (matte[c] || 0)) / a + (matte[c] || 0);
+      if (cache && !(matte && a < 1)) {
+        let key = 0; for (let c = 0; c < ncomp; c++) key = key * (maxv + 1) + samples[sb + c];
+        const hit = cache.get(key);
+        if (hit) { rgb[0] = hit[0]; rgb[1] = hit[1]; rgb[2] = hit[2]; }
+        else { fn(comps, rgb); if (cache.size < 2e6) cache.set(key, [rgb[0], rgb[1], rgb[2]]); }
+      } else fn(comps, rgb);
+    }
+    const o = p * oc;
+    if (outGray) put(o, rgb[0]); else { put(o, rgb[0]); put(o + 1, rgb[1]); put(o + 2, rgb[2]); }
+    if (hasA) put(o + oc - 1, a);
+  }
+  return { colorType: outGray ? (hasA ? 4 : 0) : (hasA ? 6 : 2), depth, raw };
+}
+
+/* =====================================================================
+ * 8. File writers: PNG, TIFF, ZIP
+ * ===================================================================== */
+async function zlib(u8) {
+  if (typeof CompressionStream === 'function') {
+    try {
+      const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
+      return new Uint8Array(await new Response(s).arrayBuffer());
+    } catch (err) {}
+  }
+  // fallback: stored (uncompressed) deflate blocks
+  const parts = [new Uint8Array([0x78, 0x01])];
+  for (let i = 0; i < u8.length || i === 0; i += 65535) {
+    const len = Math.min(65535, u8.length - i), last = i + 65535 >= u8.length;
+    parts.push(new Uint8Array([last ? 1 : 0, len & 255, len >> 8, ~len & 255, (~len >> 8) & 255]), u8.subarray(i, i + len));
+    if (last) break;
+  }
+  let a = 1, b = 0; for (let i = 0; i < u8.length; i++) { a = (a + u8[i]) % 65521; b = (b + a) % 65521; }
+  const ad = ((b << 16) | a) >>> 0;
+  parts.push(new Uint8Array([ad >>> 24, (ad >>> 16) & 255, (ad >>> 8) & 255, ad & 255]));
+  return concatBytes(parts);
+}
+const u32be = (v) => new Uint8Array([v >>> 24, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]);
+function pngChunk(type, data) {
+  const t = te.encode(type), body = concatBytes([t, data]);
+  return concatBytes([u32be(data.length), body, u32be(crc32(body))]);
+}
+async function encodePNG({ w, h, colorType, depth, raw, palette, icc }) {
+  const chans = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colorType];
+  const bitsPP = chans * depth, rb = Math.ceil(w * bitsPP / 8), bpp = Math.max(1, bitsPP >> 3);
+  const filtered = new Uint8Array(h * (rb + 1));
+  const cand = depth >= 8 ? [new Uint8Array(rb), new Uint8Array(rb), new Uint8Array(rb), new Uint8Array(rb)] : null;
+  let prev = new Uint8Array(rb);
+  for (let y = 0; y < h; y++) {
+    const row = raw.subarray(y * rb, y * rb + rb), o = y * (rb + 1);
+    if (!cand || colorType === 3) { filtered[o] = 0; filtered.set(row, o + 1); prev = row; continue; }
+    const [sub, up, avg, pae] = cand;
+    let best = 0, bestScore = 0;
+    for (let i = 0; i < rb; i++) { const v = row[i]; bestScore += v < 128 ? v : 256 - v; }
+    const sc = [0, 0, 0, 0];
+    for (let i = 0; i < rb; i++) {
+      const x = row[i], a = i >= bpp ? row[i - bpp] : 0, b = prev[i], c = i >= bpp ? prev[i - bpp] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pr = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      const v0 = (x - a) & 255, v1 = (x - b) & 255, v2 = (x - ((a + b) >> 1)) & 255, v3 = (x - pr) & 255;
+      sub[i] = v0; up[i] = v1; avg[i] = v2; pae[i] = v3;
+      sc[0] += v0 < 128 ? v0 : 256 - v0; sc[1] += v1 < 128 ? v1 : 256 - v1; sc[2] += v2 < 128 ? v2 : 256 - v2; sc[3] += v3 < 128 ? v3 : 256 - v3;
+    }
+    for (let k = 0; k < 4; k++) if (sc[k] < bestScore) { bestScore = sc[k]; best = k + 1; }
+    filtered[o] = best; filtered.set(best ? cand[best - 1] : row, o + 1);
+    prev = row;
+  }
+  const ihdr = concatBytes([u32be(w), u32be(h), new Uint8Array([depth, colorType, 0, 0, 0])]);
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr)];
+  if (icc && icc.length > 128) parts.push(pngChunk('iCCP', concatBytes([te.encode('ICC profile'), new Uint8Array([0, 0]), await zlib(icc)])));
+  if (palette) parts.push(pngChunk('PLTE', palette));
+  const z = await zlib(filtered);
+  for (let i = 0; i < z.length; i += 1 << 20) parts.push(pngChunk('IDAT', z.subarray(i, i + (1 << 20))));
+  parts.push(pngChunk('IEND', new Uint8Array(0)));
+  return concatBytes(parts);
+}
+function encodeTIFF({ w, h, spp, bps, compression, photometric, data, extra = [] }) {
+  // entries: [tag, type, values(array of numbers) | Uint8Array]
+  const ent = [
+    [256, 4, [w]], [257, 4, [h]], [258, 3, Array(spp).fill(bps)], [259, 3, [compression]], [262, 3, [photometric]],
+    [273, 4, [0]], [277, 3, [spp]], [278, 4, [h]], [279, 4, [data.length]], [282, 5, [72, 1]], [283, 5, [72, 1]], [284, 3, [1]], [296, 3, [2]],
+    ...extra,
+  ].sort((a, b) => a[0] - b[0]);
+  const size = { 3: 2, 4: 4, 5: 8, 7: 1 };
+  const dataOff = 8, ifdOff = dataOff + data.length + (data.length & 1);
+  let ovOff = ifdOff + 2 + ent.length * 12 + 4;
+  const chunks = [];
+  const ifd = new DataView(new ArrayBuffer(2 + ent.length * 12 + 4));
+  ifd.setUint16(0, ent.length, true);
+  ent.forEach(([tag, type, vals], i) => {
+    const o = 2 + i * 12;
+    const count = vals instanceof Uint8Array ? vals.length : type === 5 ? vals.length / 2 : vals.length;
+    const bytes = vals instanceof Uint8Array ? vals.length : count * size[type];
+    const buf = new DataView(new ArrayBuffer(Math.max(4, bytes)));
+    if (vals instanceof Uint8Array) new Uint8Array(buf.buffer).set(vals);
+    else vals.forEach((v, k) => type === 3 ? buf.setUint16(k * 2, v, true) : buf.setUint32(k * 4, tag === 273 ? dataOff : v, true));
+    ifd.setUint16(o, tag, true); ifd.setUint16(o + 2, type, true); ifd.setUint32(o + 4, count, true);
+    if (bytes <= 4) new Uint8Array(ifd.buffer).set(new Uint8Array(buf.buffer, 0, 4), o + 8);
+    else { ifd.setUint32(o + 8, ovOff, true); const b = new Uint8Array(buf.buffer, 0, bytes); chunks.push(b); ovOff += bytes; if (bytes & 1) { chunks.push(new Uint8Array(1)); ovOff++; } }
+  });
+  const head = new Uint8Array([0x49, 0x49, 42, 0, ifdOff & 255, (ifdOff >> 8) & 255, (ifdOff >> 16) & 255, ifdOff >>> 24]);
+  return concatBytes([head, data, data.length & 1 ? new Uint8Array(1) : new Uint8Array(0), new Uint8Array(ifd.buffer), ...chunks]);
+}
+function makeZip(files) {
+  const parts = [], central = []; let off = 0;
+  const now = new Date();
+  const dtime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+  const ddate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+  for (const f of files) {
+    const name = te.encode(f.name), size = f.bytes.length, crc = f.crc;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+    lh.setUint16(10, dtime, true); lh.setUint16(12, ddate, true); lh.setUint32(14, crc, true); lh.setUint32(18, size, true); lh.setUint32(22, size, true);
+    lh.setUint16(26, name.length, true); lh.setUint16(28, 0, true);
+    parts.push(new Uint8Array(lh.buffer), name, f.bytes);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(10, 0, true);
+    ch.setUint16(12, dtime, true); ch.setUint16(14, ddate, true); ch.setUint32(16, crc, true); ch.setUint32(20, size, true); ch.setUint32(24, size, true);
+    ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + size;
+  }
+  let cdSize = 0; for (const c of central) cdSize += c.length;
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+
+/* =====================================================================
+ * 9. Exporting one image
+ * ===================================================================== */
+const MIME = { jpg: 'image/jpeg', png: 'image/png', tif: 'image/tiff', jp2: 'image/jp2', j2k: 'image/jp2', jb2: 'application/octet-stream', bin: 'application/octet-stream' };
+function mkFile(bytes, ext, fmt, note, extra = {}) {
+  return { bytes, ext, fmt, note, size: bytes.length, crc: crc32(bytes), url: URL.createObjectURL(new Blob([bytes], { type: MIME[ext] })), previewable: ext === 'jpg' || ext === 'png', ...extra };
+}
+function imageInfo(doc, d) {
+  const g = (...ks) => { for (const k of ks) if (d.has(k)) return doc.resolve(d.get(k)); return undefined; };
+  const isStencil = g('ImageMask', 'IM') === true;
+  return {
+    w: doc.num(g('Width', 'W')), h: doc.num(g('Height', 'H')), isStencil,
+    bpc: isStencil ? 1 : (doc.num(g('BitsPerComponent', 'BPC')) || 0),
+    csObj: d.has('ColorSpace') ? d.get('ColorSpace') : d.get('CS'),
+    decode: (() => { const x = g('Decode', 'D'); return Array.isArray(x) ? x.map(v => doc.num(v)) : null; })(),
+    hasMask: !!(doc.streamEntry(d.get('SMask')) || doc.streamEntry(d.get('Mask')) || Array.isArray(doc.resolve(d.get('Mask')))),
+  };
+}
+const isDefaultDecode = (dec, cs, bpc) => { if (!dec) return true; const def = defaultDecode(cs, bpc); return dec.every((v, i) => Math.abs(v - def[i]) < 1e-6); };
+const isInvertedDecode = (dec) => dec && dec.length >= 2 && dec.every((v, i) => v === (i & 1 ? 0 : 1));
+
+async function exportImage(doc, e, applyMask) {
+  const d = e.val, info = imageInfo(doc, d);
+  let { w, h, bpc } = info;
+  if (!(w > 0 && h > 0)) throw new Error('Image has no size');
+  if (w * h > 400e6) throw new Error('Image is too large to process in the browser');
+  const dec = await doc.decodeStream(e);
+  const wantMask = applyMask && info.hasMask;
+
+  if (dec.codec === 'JPX') {
+    const jp2 = dec.data[4] === 0x6A && dec.data[5] === 0x50;
+    return mkFile(dec.data, jp2 ? 'jp2' : 'j2k', 'JPEG 2000', 'original bytes', { previewable: true });
+  }
+  if (dec.codec === 'CCITT') {
+    const p = dec.parms, pv = (k, def) => p && p.has(k) ? doc.resolve(p.get(k)) : def;
+    const K = doc.num(pv('K', 0)), cols = doc.num(pv('Columns', 1728)) || w, rows = doc.num(pv('Rows', 0)) || h;
+    const blackIs1 = pv('BlackIs1', false) === true, align = pv('EncodedByteAlign', false) === true, eol = pv('EndOfLine', false) === true;
+    const inverted = blackIs1 !== isInvertedDecode(info.decode);
+    let comp, extra = [];
+    if (K < 0) { comp = 4; extra.push([293, 4, [0]]); }
+    else if (K === 0 && align && !eol) comp = 2;
+    else { comp = 3; extra.push([292, 4, [(K > 0 ? 1 : 0) | (align ? 4 : 0)]]); }
+    const tif = encodeTIFF({ w: cols, h: rows, spp: 1, bps: 1, compression: comp, photometric: inverted ? 1 : 0, data: dec.data, extra });
+    return mkFile(tif, 'tif', 'TIFF', 'original fax data', { previewable: false });
+  }
+  if (dec.codec === 'JBIG2') {
+    let globals = new Uint8Array(0);
+    const ge = dec.parms && doc.streamEntry(dec.parms.get('JBIG2Globals'));
+    if (ge) { try { globals = (await doc.decodeStream(ge)).data; } catch (err) {} }
+    const head = new Uint8Array([0x97, 0x4A, 0x42, 0x32, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0, 0, 0, 1]);
+    return mkFile(concatBytes([head, globals, dec.data]), 'jb2', 'JBIG2', 'original bytes', { previewable: false });
+  }
+
+  const cs0 = info.isStencil ? { kind: 'gray', n: 1, label: 'Stencil' } : await resolveCS(doc, info.csObj);
+
+  if (dec.codec === 'DCT') {
+    if (!wantMask) return mkFile(dec.data, 'jpg', 'JPEG', 'original bytes');
+    const px = await decodeJpeg(dec.data);
+    const gray = cs0 && cs0.kind === 'gray';
+    const n = gray ? 1 : 3, samples = new Uint8Array(px.w * px.h * n);
+    for (let i = 0, j = 0; i < px.w * px.h; i++) { samples[j++] = px.rgba[i * 4]; if (!gray) { samples[j++] = px.rgba[i * 4 + 1]; samples[j++] = px.rgba[i * 4 + 2]; } }
+    const m = await maskAlpha(doc, d, px.w, px.h);
+    const cs = { kind: gray ? 'gray' : 'rgb', n, icc: cs0 && cs0.kind === (gray ? 'gray' : 'rgb') ? cs0.icc : null };
+    const out = assemble({ samples, w: px.w, h: px.h, ncomp: n, bpc: 8, cs, decode: defaultDecode(cs, 8), alpha: m && m.alpha, matte: cs0 && (cs0.kind === 'rgb' || cs0.kind === 'gray') && m && m.matte });
+    const png = await encodePNG({ w: px.w, h: px.h, ...out, icc: cs.icc });
+    return mkFile(png, 'png', 'PNG', 'JPEG + transparency', { warn: m && m.warn });
+  }
+
+  // ---- raw samples ----
+  let cs = cs0;
+  if (!bpc) bpc = 8;
+  if (!cs) { // guess from data size
+    const per = dec.data.length / (h * Math.ceil(w * bpc / 8));
+    cs = per >= 3.5 ? { kind: 'cmyk', n: 4, label: 'CMYK?' } : per >= 2.5 ? { kind: 'rgb', n: 3, label: 'RGB?' } : { kind: 'gray', n: 1, label: 'Gray?' };
+  }
+  if (![1, 2, 4, 8, 16].includes(bpc)) throw new Error(`Unsupported bit depth (${bpc})`);
+  const ncomp = cs.n, rb = Math.ceil(w * ncomp * bpc / 8);
+  const data = dec.data;
+  const decode = info.decode || defaultDecode(cs, bpc);
+  const maskVal = doc.resolve(d.get('Mask'));
+  const colorKey = wantMask && Array.isArray(maskVal) ? maskVal.map(v => doc.num(v)) : null;
+  const m = wantMask && !colorKey ? await maskAlpha(doc, d, w, h) : null;
+  const alpha = m && m.alpha, warn = m && m.warn;
+  const plain = !alpha && !colorKey;
+
+  // Fast, exact paths (no colour conversion needed)
+  if (plain && cs.kind === 'gray' && (isDefaultDecode(info.decode, cs, bpc) || isInvertedDecode(info.decode))) {
+    let raw = padRows(data, rb, h);
+    if (isInvertedDecode(info.decode)) raw = raw.map(b => 255 - b);
+    const png = await encodePNG({ w, h, colorType: 0, depth: bpc, raw, icc: cs.icc });
+    return mkFile(png, 'png', 'PNG', 'lossless', { warn });
+  }
+  if (plain && cs.kind === 'rgb' && (bpc === 8 || bpc === 16) && isDefaultDecode(info.decode, cs, bpc)) {
+    const png = await encodePNG({ w, h, colorType: 2, depth: bpc, raw: padRows(data, rb, h), icc: cs.icc });
+    return mkFile(png, 'png', 'PNG', 'lossless', { warn });
+  }
+  if (plain && cs.kind === 'indexed' && bpc <= 8 && (cs.base.kind === 'rgb' || cs.base.kind === 'gray') && isDefaultDecode(info.decode, cs, bpc)) {
+    const nb = cs.base.n, entries = 1 << bpc, pal = new Uint8Array(entries * 3);
+    for (let i = 0; i <= Math.min(cs.hival, entries - 1); i++) for (let c = 0; c < 3; c++) pal[i * 3 + c] = cs.lookup[i * nb + (nb === 1 ? 0 : c)] ?? 0;
+    const png = await encodePNG({ w, h, colorType: 3, depth: bpc, raw: padRows(data, rb, h), palette: pal, icc: cs.base.kind === 'rgb' ? cs.base.icc : null });
+    return mkFile(png, 'png', 'PNG', 'lossless', { warn });
+  }
+
+  const samples = unpackSamples(data, w, h, ncomp, bpc);
+  const out = assemble({ samples, w, h, ncomp, bpc, cs, decode, alpha, colorKey, matte: m && m.matte });
+  const icc = (cs.kind === 'gray' || cs.kind === 'rgb') ? cs.icc : cs.kind === 'indexed' && (cs.base.kind === 'rgb' || cs.base.kind === 'gray') ? cs.base.icc : null;
+  const png = await encodePNG({ w, h, ...out, icc });
+  const conv = cs.kind === 'cmyk' ? 'converted from CMYK' : cs.kind === 'lab' ? 'converted from Lab' : cs.kind === 'sep' ? 'converted from spot colour' : cs.kind === 'indexed' && cs.base.kind !== 'rgb' && cs.base.kind !== 'gray' ? 'converted from ' + cs.base.kind.toUpperCase() : 'lossless';
+  const extras = {};
+  if (cs.kind === 'cmyk' && (bpc === 8 || bpc === 16)) {
+    extras.cmykTiff = () => {
+      let raw = padRows(data, rb, h);
+      if (isInvertedDecode(info.decode)) raw = raw.map(b => 255 - b);
+      return encodeTIFF({ w, h, spp: 4, bps: bpc, compression: 1, photometric: 5, data: raw, extra: [[332, 3, [1]], ...(cs.icc ? [[34675, 7, cs.icc]] : [])] });
+    };
+  }
+  return mkFile(png, 'png', 'PNG', conv, { warn, ...extras });
+}
+
+function csLabel(doc, info, cs) {
+  if (info.isStencil) return '1-bit stencil';
+  return (cs ? cs.label : '?') + (info.bpc && info.bpc !== 8 ? ` · ${info.bpc}-bit` : '');
+}
+
+/* =====================================================================
+ * 10. UI
+ * ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const state = { docs: [], applyMasks: true, minSize: 16, showMasks: false, queue: Promise.resolve(), pending: 0 };
+window.__pdfx = state; // handy for debugging and automated tests
+
+const dropEl = $('#drop'), fileIn = $('#file'), results = $('#results'), toolbar = $('#toolbar');
+
+function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+function downloadBlob(blob, name) { const u = URL.createObjectURL(blob); download(u, name); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+
+function addFiles(list) {
+  const files = [...list].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf' || list.length === 1);
+  for (const f of files) {
+    const doc = { file: f, name: f.name, base: f.name.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|]+/g, '_') || 'document', recs: [], status: 'queued' };
+    state.docs.push(doc);
+    buildDocSection(doc);
+    state.pending++;
+    state.queue = state.queue.then(() => processDoc(doc)).catch(err => console.error(err)).finally(() => { state.pending--; refreshAll(); });
+  }
+  refreshAll();
+}
+
+function buildDocSection(doc) {
+  const sec = el('section', 'doc');
+  sec.innerHTML = `<div class="doc-head"><h2>${esc(doc.name)}</h2><span class="stat"></span><button class="btn small x" title="Remove">Remove</button></div><div class="msg">Reading…<div class="progress"><i></i></div></div><div class="grid"></div><div class="hiddennote" hidden></div>`;
+  doc.sec = sec; doc.statEl = $('.stat', sec); doc.msgEl = $('.msg', sec); doc.grid = $('.grid', sec); doc.hiddenEl = $('.hiddennote', sec);
+  $('.x', sec).onclick = () => {
+    doc.removed = true;
+    for (const r of doc.recs) for (const f of Object.values(r.files || {})) if (f && f.url) URL.revokeObjectURL(f.url);
+    state.docs = state.docs.filter(x => x !== doc); sec.remove(); refreshAll();
+  };
+  results.prepend(sec);
+}
+
+function setMsg(doc, html, cls = '') { doc.msgEl.className = 'msg ' + cls; doc.msgEl.innerHTML = html; doc.msgEl.hidden = !html; }
+
+async function processDoc(doc, password) {
+  if (doc.removed) return;
+  doc.status = 'working';
+  try {
+    if (!doc.bytes) doc.bytes = new Uint8Array(await doc.file.arrayBuffer());
+    await tick();
+    if (!doc.pdf) doc.pdf = new PDFDoc(doc.bytes);
+    const pdf = doc.pdf;
+    if (!pdf.objs.size) throw new Error('This doesn’t look like a PDF file (no PDF objects found).');
+    try { await pdf.init(password); }
+    catch (err) {
+      if (err instanceof PasswordError) { askPassword(doc, !!password); doc.status = 'password'; return; }
+      throw err;
+    }
+    await collect(doc);
+  } catch (err) {
+    console.error(err);
+    doc.status = 'error';
+    setMsg(doc, '⚠️ ' + esc(err.message || String(err)), 'err');
+  }
+}
+
+function askPassword(doc, wrong) {
+  setMsg(doc, `🔒 This PDF is password-protected. ${wrong ? '<b>That password didn’t work.</b> ' : ''}Enter the password to open it (it stays on this device).<form><input type="password" autocomplete="off" placeholder="Password"><button class="btn primary">Unlock</button></form>`);
+  const form = $('form', doc.msgEl), inp = $('input', form);
+  setTimeout(() => inp.focus(), 50);
+  form.onsubmit = (ev) => {
+    ev.preventDefault();
+    const pw = inp.value;
+    setMsg(doc, 'Unlocking…<div class="progress"><i></i></div>');
+    state.pending++;
+    state.queue = state.queue.then(() => processDoc(doc, pw)).finally(() => { state.pending--; refreshAll(); });
+  };
+}
+
+async function collect(doc) {
+  const pdf = doc.pdf;
+  const { placed, thumbs, pageCount } = mapImages(pdf);
+  doc.pageCount = pageCount;
+  const maskNums = new Set();
+  const images = [];
+  for (const e of pdf.objs.values()) {
+    if (!e.stream || !isName(e.val.get('Subtype'), 'Image')) continue;
+    images.push(e);
+    for (const k of ['SMask', 'Mask']) { const r = e.val.get(k); if (r instanceof Ref) maskNums.add(r.num); }
+  }
+  images.sort((a, b) => {
+    const pa = placed.get(a.num), pb = placed.get(b.num);
+    if (pa && pb) return pa.order - pb.order;
+    if (pa) return -1; if (pb) return 1;
+    return a.num - b.num;
+  });
+  const perPage = new Map();
+  doc.recs = [];
+  for (const e of images) {
+    if (thumbs.has(e.num) && !placed.has(e.num)) continue;
+    const pl = placed.get(e.num);
+    const pages = pl ? [...pl.pages].sort((a, b) => a - b) : [];
+    const info = imageInfo(pdf, e.val);
+    const isMask = maskNums.has(e.num) && !pl;
+    let name;
+    if (pages.length) { const p = pages[0]; const k = (perPage.get(p) || 0) + 1; perPage.set(p, k); name = `${doc.base}-p${pad(p, 3)}-${pad(k, 2)}`; }
+    else name = `${doc.base}-${isMask ? 'mask' : 'obj'}${e.num}`;
+    const rec = { doc, e, num: e.num, w: info.w, h: info.h, info, pages, isMask, name, files: {}, selected: true, dupOf: null };
+    doc.recs.push(rec);
+  }
+  doc.grid.innerHTML = '';
+  for (const r of doc.recs) { r.el = buildCard(r); doc.grid.appendChild(r.el); }
+  applyVisibility();
+  const total = doc.recs.length;
+  if (!total) { setMsg(doc, pageCount ? 'No embedded images found in this PDF. (Text and vector drawings aren’t images.)' : 'No embedded images found.'); doc.status = 'done'; refreshAll(); return; }
+  setMsg(doc, `Extracting ${total} image${total > 1 ? 's' : ''}…<div class="progress"><i></i></div>`);
+  const bar = $('.progress i', doc.msgEl);
+  const seen = new Map();
+  for (let i = 0; i < total; i++) {
+    if (doc.removed) return;
+    const r = doc.recs[i];
+    try {
+      r.csLabel = csLabel(pdf, r.info, await resolveCS(pdf, r.info.csObj).catch(() => null));
+      // de-duplicate identical image data stored more than once
+      const raw = await pdf.rawStream(r.e);
+      let key = crc32(raw) + ':' + raw.length;
+      const sm = pdf.streamEntry(r.e.val.get('SMask')) || pdf.streamEntry(r.e.val.get('Mask'));
+      if (sm) { const sr = pdf.range(sm); key += '|' + crc32(pdf.buf.subarray(sr[0], sr[1])); }
+      if (seen.has(key)) {
+        const first = seen.get(key);
+        r.dupOf = first;
+        first.pages = [...new Set([...first.pages, ...r.pages])].sort((a, b) => a - b);
+        if (first.files[modeKey(first)]) updateCard(first);
+      } else seen.set(key, r);
+      if (!r.dupOf) await ensureFile(r);
+    } catch (err) {
+      console.error(err);
+      r.error = err.message || String(err);
+    }
+    updateCard(r);
+    if (bar) bar.style.width = ((i + 1) / total * 100).toFixed(1) + '%';
+    if (i % 2 === 0) await tick();
+  }
+  doc.status = 'done';
+  setMsg(doc, '');
+  applyVisibility();
+}
+
+const modeKey = (r) => (state.applyMasks && r.info.hasMask) ? 'masked' : 'plain';
+async function ensureFile(r) {
+  const k = modeKey(r);
+  if (!r.files[k]) r.files[k] = await exportImage(r.doc.pdf, r.e, k === 'masked');
+  return r.files[k];
+}
+const curFile = (r) => r.files[modeKey(r)];
+
+function buildCard(r) {
+  const c = el('div', 'card sel');
+  c.innerHTML = `<input type="checkbox" class="pick" checked title="Include in ZIP"><button class="thumb" title="View full size"><div class="spin"></div></button>
+    <div class="meta"><div class="dims">${r.w} × ${r.h}</div><div class="row l1">&nbsp;</div><div class="row l2">&nbsp;</div><div class="tags"></div></div>
+    <div class="cerr" hidden></div>
+    <div class="actions"><button class="btn dl" disabled>Download</button><details class="more"><summary title="More formats">⋯</summary><div class="menu"></div></details></div>`;
+  const pick = $('.pick', c);
+  pick.onchange = () => { r.selected = pick.checked; c.classList.toggle('sel', pick.checked); refreshAll(); };
+  $('.thumb', c).onclick = () => openViewer(r);
+  $('.dl', c).onclick = async () => { const f = await ensureFile(r); download(f.url, `${r.name}.${f.ext}`); };
+  const more = $('.more', c);
+  more.addEventListener('toggle', () => { if (more.open) fillMenu(r); });
+  return c;
+}
+
+function fillMenu(r) {
+  const menu = $('.menu', r.el); menu.innerHTML = '';
+  const add = (label, sub, fn) => { const b = el('button', null, `${esc(label)}<small>${esc(sub)}</small>`); b.onclick = async () => { $('.more', r.el).open = false; try { await fn(); } catch (err) { alert(err.message); } }; menu.appendChild(b); };
+  const f = curFile(r);
+  if (r.info.hasMask) {
+    const other = modeKey(r) === 'masked' ? 'plain' : 'masked';
+    add(other === 'masked' ? 'With transparency' : 'Without transparency', other === 'masked' ? 'Image combined with its mask (PNG)' : 'The image exactly as stored, mask ignored', async () => {
+      if (!r.files[other]) r.files[other] = await exportImage(r.doc.pdf, r.e, other === 'masked');
+      const g = r.files[other]; download(g.url, `${r.name}${other === 'masked' ? '' : '-nomask'}.${g.ext}`);
+    });
+    const smE = r.doc.pdf.streamEntry(r.e.val.get('SMask')) || r.doc.pdf.streamEntry(r.e.val.get('Mask'));
+    if (smE) add('Mask only', 'The transparency mask as a grayscale image', async () => {
+      const g = await exportImage(r.doc.pdf, smE, false); download(g.url, `${r.name}-mask.${g.ext}`);
+    });
+  }
+  if (f && f.cmykTiff) add('CMYK TIFF', 'Exact original CMYK values (no conversion)', async () => {
+    const t = f.cmykTiff(); downloadBlob(new Blob([t], { type: 'image/tiff' }), `${r.name}-cmyk.tif`);
+  });
+  add('Raw PDF stream', 'Undecoded stream data, for debugging', async () => {
+    const raw = await r.doc.pdf.rawStream(r.e); downloadBlob(new Blob([raw]), `${r.name}-obj${r.num}.bin`);
+  });
+}
+
+function pagesText(p) {
+  if (!p.length) return 'not placed on a page';
+  if (p.length > 4) return `pages ${p.slice(0, 3).join(', ')} +${p.length - 3}`;
+  return (p.length > 1 ? 'pages ' : 'page ') + p.join(', ');
+}
+
+function updateCard(r) {
+  const c = r.el; if (!c) return;
+  const f = curFile(r), th = $('.thumb', c);
+  const errEl = $('.cerr', c);
+  if (r.error) {
+    th.innerHTML = `<div class="ph"><b>Couldn’t extract</b>${esc(r.info.w)} × ${esc(r.info.h)}</div>`;
+    errEl.hidden = false; errEl.textContent = r.error;
+    $('.dl', c).disabled = true;
+    $('.l1', c).textContent = pagesText(r.pages);
+    return;
+  }
+  if (!f) return;
+  if (f.previewable) {
+    const img = new Image(); img.alt = r.name; img.loading = 'lazy'; img.decoding = 'async';
+    if (Math.max(r.w, r.h) < 120) img.className = 'px';
+    img.onerror = () => { th.innerHTML = `<div class="ph"><b>${esc(f.fmt)}</b>no preview in this browser</div>`; };
+    img.src = f.url; th.innerHTML = ''; th.appendChild(img);
+  } else th.innerHTML = `<div class="ph"><b>${esc(f.fmt)}</b>browsers can’t preview this format — download works</div>`;
+  $('.l1', c).textContent = `${f.fmt} · ${fmtBytes(f.size)} · ${r.csLabel || ''}`;
+  $('.l2', c).textContent = pagesText(r.pages);
+  const tags = [];
+  if (f.note === 'original bytes' || f.note === 'original fax data') tags.push(['good', 'original bytes']);
+  else if (f.note === 'lossless' || f.note === 'JPEG + transparency') tags.push(['good', 'lossless']);
+  else tags.push(['note', f.note]);
+  if (r.info.hasMask) tags.push(['', modeKey(r) === 'masked' ? 'transparency applied' : 'has mask']);
+  if (r.isMask) tags.push(['', 'mask']);
+  if (f.warn) tags.push(['note', f.warn]);
+  $('.tags', c).innerHTML = tags.map(([k, t]) => `<span class="tag ${k}">${esc(t)}</span>`).join('');
+  const dl = $('.dl', c); dl.disabled = false; dl.textContent = `Download .${f.ext}`;
+}
+
+function visible(r) {
+  if (r.dupOf) return false;
+  if (r.isMask && !state.showMasks) return false;
+  if (Math.max(r.w, r.h) < state.minSize) return false;
+  return true;
+}
+function applyVisibility() {
+  for (const doc of state.docs) {
+    let hiddenSmall = 0, hiddenMask = 0, dups = 0, shown = 0;
+    for (const r of doc.recs) {
+      const v = visible(r);
+      if (r.el) r.el.hidden = !v;
+      if (v) shown++;
+      else if (r.dupOf) dups++;
+      else if (r.isMask && !state.showMasks) hiddenMask++;
+      else hiddenSmall++;
+    }
+    doc.shown = shown;
+    if (doc.recs.length) {
+      const parts = [];
+      if (hiddenSmall) parts.push(`${hiddenSmall} smaller than ${state.minSize} px`);
+      if (hiddenMask) parts.push(`${hiddenMask} mask image${hiddenMask > 1 ? 's' : ''}`);
+      if (dups) parts.push(`${dups} duplicate${dups > 1 ? 's' : ''} merged`);
+      doc.hiddenEl.hidden = !parts.length;
+      doc.hiddenEl.textContent = parts.length ? 'Not shown: ' + parts.join(' · ') + '.' : '';
+    }
+    const pc = doc.pageCount ? `${doc.pageCount} page${doc.pageCount > 1 ? 's' : ''} · ` : '';
+    doc.statEl.textContent = doc.recs.length ? `${pc}${shown} image${shown === 1 ? '' : 's'}` : (doc.pageCount ? `${pc}0 images` : '');
+  }
+  refreshAll();
+}
+function refreshAll() {
+  const any = state.docs.length > 0;
+  toolbar.hidden = !any;
+  dropEl.classList.toggle('compact', any);
+  $('.big', dropEl).innerHTML = any ? 'Add more PDFs — drop here or <span class="linkbtn">choose files</span>' : 'Drop PDF files here, or <span class="linkbtn">choose files</span>';
+  let shown = 0, sel = 0, bytes = 0;
+  for (const d of state.docs) for (const r of d.recs) if (r.el && !r.el.hidden && !r.error) { shown++; if (r.selected) { sel++; const f = curFile(r); if (f) bytes += f.size; } }
+  $('#summary').textContent = state.pending ? 'Working…' : `${shown} image${shown === 1 ? '' : 's'} found`;
+  const z = $('#zip'); z.disabled = !sel || state.pending > 0;
+  z.textContent = sel ? `Download ${sel} as ZIP (${fmtBytes(bytes)})` : 'Download selected';
+}
+
+async function downloadZip() {
+  const z = $('#zip'); z.disabled = true; const label = z.textContent; z.textContent = 'Preparing ZIP…';
+  try {
+    const files = [], used = new Set(), multi = state.docs.filter(d => d.recs.some(r => r.selected && visible(r))).length > 1;
+    for (const d of state.docs) for (const r of d.recs) {
+      if (!r.selected || !visible(r) || r.error) continue;
+      const f = await ensureFile(r);
+      let name = (multi ? d.base + '/' : '') + `${r.name}.${f.ext}`, k = 2;
+      while (used.has(name)) name = (multi ? d.base + '/' : '') + `${r.name}-${k++}.${f.ext}`;
+      used.add(name);
+      files.push({ name, bytes: f.bytes, crc: f.crc });
+    }
+    if (!files.length) return;
+    const zname = state.docs.length === 1 ? `${state.docs[0].base}-images.zip` : 'pdf-images.zip';
+    downloadBlob(makeZip(files), zname);
+  } finally { z.textContent = label; refreshAll(); }
+}
+
+// viewer
+const viewer = $('#viewer'), vbody = $('#vbody');
+let vrec = null;
+function openViewer(r) {
+  const f = curFile(r); if (!f && !r.error) return;
+  vrec = r;
+  $('#vtitle').textContent = r.name;
+  $('#vinfo').textContent = f ? `${r.w} × ${r.h} px · ${f.fmt} · ${fmtBytes(f.size)}` : '';
+  vbody.className = 'vbody fit'; $('#vfit').textContent = 'Actual size';
+  vbody.innerHTML = '';
+  if (f && f.previewable) { const img = new Image(); img.src = f.url; img.onclick = toggleFit; vbody.appendChild(img); }
+  else vbody.innerHTML = `<div class="ph" style="padding:30px;background:var(--panel);border-radius:10px">${f ? esc(f.fmt) + ' can’t be previewed in a browser. Use Download.' : esc(r.error)}</div>`;
+  viewer.showModal();
+}
+function toggleFit() { const fit = vbody.classList.toggle('fit'); $('#vfit').textContent = fit ? 'Actual size' : 'Fit to window'; }
+$('#vfit').onclick = toggleFit;
+$('#vclose').onclick = () => viewer.close();
+$('#vdl').onclick = () => { if (vrec) { const f = curFile(vrec); if (f) download(f.url, `${vrec.name}.${f.ext}`); } };
+viewer.addEventListener('click', (e) => { if (e.target === viewer) viewer.close(); });
+
+// controls
+$('#minsize').onchange = (e) => { state.minSize = +e.target.value; applyVisibility(); };
+$('#showmasks').onchange = (e) => { state.showMasks = e.target.checked; applyVisibility(); };
+$('#applymasks').onchange = async (e) => {
+  state.applyMasks = e.target.checked;
+  state.pending++; refreshAll();
+  try {
+    for (const d of state.docs) for (const r of d.recs) {
+      if (!r.info.hasMask || r.error || r.dupOf) continue;
+      try { await ensureFile(r); } catch (err) { r.error = err.message; }
+      updateCard(r); await tick();
+    }
+  } finally { state.pending--; refreshAll(); }
+};
+$('#selall').onclick = () => { for (const d of state.docs) for (const r of d.recs) if (visible(r)) { r.selected = true; if (r.el) { $('.pick', r.el).checked = true; r.el.classList.add('sel'); } } refreshAll(); };
+$('#selnone').onclick = () => { for (const d of state.docs) for (const r of d.recs) { r.selected = false; if (r.el) { $('.pick', r.el).checked = false; r.el.classList.remove('sel'); } } refreshAll(); };
+$('#zip').onclick = downloadZip;
+
+// file input + drag & drop
+dropEl.onclick = () => fileIn.click();
+dropEl.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileIn.click(); } };
+fileIn.onchange = () => { if (fileIn.files.length) addFiles(fileIn.files); fileIn.value = ''; };
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { dragDepth++; document.body.classList.add('dragging'); } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => { e.preventDefault(); dragDepth = 0; document.body.classList.remove('dragging'); if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files); });
+document.addEventListener('click', (e) => { for (const m of document.querySelectorAll('details.more[open]')) if (!m.contains(e.target)) m.open = false; });
+
+// exported for tests
+state.api = { PDFDoc, exportImage, inflate, lzwDecode, md5, encodePNG, makeZip };
+})();
+</script>
+<!--
+MIT License
+
+Copyright (c) 2026 PDF Image Extractor contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+</body>
+</html>
